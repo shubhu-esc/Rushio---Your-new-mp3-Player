@@ -144,6 +144,15 @@ export interface PlayerState {
   positionSec: number;
 }
 
+/** Optional Spotify sign-in, used only to read whole playlists. Tokens never reach the UI. */
+export interface SpotifyStatus {
+  clientId: string;
+  connected: boolean;
+  account: string | null;
+  /** Must be added exactly as a Redirect URI in the user's Spotify developer app. */
+  redirectUri: string;
+}
+
 export interface ValorAPI {
   getAppInfo: () => Promise<AppInfo>;
   /** Opens a folder dialog; returns updated info, or null if cancelled. */
@@ -159,6 +168,11 @@ export interface ValorAPI {
   downloadYouTube: (requestId: string, url: string) => Promise<ImportResult>;
   /** Spotify song/album/playlist: reads the track list and downloads matching audio from YouTube. */
   downloadSpotify: (requestId: string, link: string) => Promise<ImportResult>;
+  getSpotifyStatus: () => Promise<SpotifyStatus>;
+  /** Opens Spotify's sign-in page in the browser and waits (up to 5 minutes) for approval. */
+  connectSpotify: (clientId: string) => Promise<SpotifyStatus>;
+  cancelSpotifyConnect: () => Promise<void>;
+  disconnectSpotify: () => Promise<SpotifyStatus>;
   cancelOperation: (requestId: string) => void;
   /** Asks for confirmation in a native dialog, then removes the entry (and optionally Valor's copy). */
   removeTrack: (id: string) => Promise<RemoveTrackResult>;

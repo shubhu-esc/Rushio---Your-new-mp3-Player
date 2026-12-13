@@ -74,7 +74,23 @@ Full audio, video and wallpaper files are never stored in the database or in Ind
 * **Where the audio comes from.** Spotify's own audio is DRM-protected, and Valor does not download it or try to get around that. Valor reads the public song list (title, artists, length) from Spotify's embed page, with no login or API key. Then, for each song, it uses yt-dlp to search YouTube and downloads the first result whose length is within about 10 % (at least 20 s) of the Spotify length. Usually this is the official upload, but sometimes it is a different version.
 * Songs keep Spotify's title and artist names. Album names are known only for album links. Cover art is the YouTube thumbnail.
 * Songs whose title and artist are already in your library are skipped without downloading, so running the same playlist again only fetches what is new or failed. A song with no good match is listed in the result, and the rest continue.
-* **Playlist size.** Without signing in, Spotify shares only the first **100** songs of a playlist. Valor reads the real song count and tells you when a playlist was cut short, for example *first 100 of 150*. Only public playlists work.
+* **Playlist size.** Without signing in, Spotify shares only the first **100** songs of a playlist. Valor reads the real song count and tells you when a playlist was cut short, for example *first 100 of 150*. To get whole playlists, connect a Spotify account (below).
+
+### Optional: connect a Spotify account for whole playlists
+
+**Settings → Spotify Account** lets From Spotify read every song of a public playlist, plus your own private and collaborative ones. Setup takes about two minutes:
+
+1. Open developer.spotify.com/dashboard, sign in and choose **Create app**. Spotify requires the app owner to have **Premium**, and a personal app can be used by the owner and up to 5 added users.
+2. Add the Redirect URI exactly as Settings shows it: `http://127.0.0.1:43721/callback`. Tick **Web API** and save.
+3. Copy the app's **Client ID** into Valor and click **Connect Spotify**. Your browser opens Spotify's own sign-in page. Approve it, and Valor shows *Connected as …*.
+
+How it works and what is stored:
+
+* The sign-in uses Authorization Code with PKCE, so **no client secret** is needed and none is stored. Valor asks only for permission to read playlists (`playlist-read-private playlist-read-collaborative`).
+* The refresh token is encrypted with Windows DPAPI (Electron safeStorage) before it is saved in Valor's database. Tokens never reach the interface. **Disconnect** deletes the stored token. To fully revoke access, also remove Valor under *Apps* in your Spotify account settings.
+* During sign-in, Valor listens briefly on 127.0.0.1 port 43721 (this computer only) for Spotify's redirect. It rejects responses that don't match the sign-in it started and stops listening after 5 minutes.
+* **Spotify-owned editorial playlists** (for example *All Out 80s* or *Today's Top Hits*) cannot be read through Spotify's API by any app. They stay limited to their first 100 songs, and Valor says so.
+* If the sign-in expires or Spotify refuses a playlist, Valor falls back to the public 100-song list and explains why.
 * It needs the same yt-dlp and ffmpeg as the YouTube import. Songs download one at a time, so a large playlist takes a while. Progress shows *n of m* with the current song, and **Cancel** stops cleanly.
 * Only download music you have the right to keep. This may be against the Terms of Service of Spotify and YouTube.
 
@@ -159,7 +175,8 @@ electron/lib/media.ts       validation, hashing, copying, metadata ingest
 electron/lib/migration.ts   browser-export migration, wallpaper install
 electron/lib/protocol.ts    valor:// media protocol
 electron/lib/youtube.ts     YouTube link validation and yt-dlp runner
-electron/lib/spotify.ts     Spotify link parsing, public track lists, YouTube match search
+electron/lib/spotify.ts     Spotify link parsing, public track lists, full playlists via the Web API, YouTube match search
+electron/lib/spotifyAuth.ts Optional Spotify sign-in (PKCE, loopback redirect, token refresh)
 electron/lib/metadataParser.ts  Node port of src/audio/metadataParser.ts
 electron/test/core.test.js  self-checks (npm test)
 src/player/queue.ts         queue, shuffle and repeat logic (tested by src/player/queue.test.ts)
@@ -177,6 +194,6 @@ src/storage/storageService.ts  the only place the UI touches storage
 * Changing the media folder does not move files that were already imported.
 * Database writes are batched. If Windows kills Valor within about 0.3 s of a change, that change can be lost. Imported files stay in the media folder and can be re-imported, and duplicates are skipped.
 * Favorites, playlists and Recently played exist only in the desktop app, not in the legacy browser build.
-* Spotify imports get at most 100 songs per playlist (a Spotify limit without signing in), and depend on Spotify's public embed page, which Spotify can change at any time.
+* Without a connected Spotify account, Spotify imports get at most 100 songs per playlist. Editorial playlists are always limited to 100. The public embed page and Spotify's developer rules (Premium, 5 users per app) can change at any time.
 * Valor does not send the playback position to Windows, so the media flyout has no seek bar.
 * Some formats, such as `.mov` video and certain AAC variants, depend on what Chromium can decode. Files that cannot be played show a clear error.

@@ -650,3 +650,8 @@ export function hasTitleArtist(title: string, artist: string): boolean {
     one('SELECT 1 AS x FROM tracks WHERE lower(trim(title)) = lower(trim(?)) AND lower(trim(artist)) = lower(trim(?))', [title, artist]),
   );
 }
+
+export function deleteSetting(key: string): void {
+  exec('DELETE FROM preferences WHERE key = ?', [`setting:${key}`]);
+  persist();
+}

@@ -17,6 +17,7 @@ import type {
   Preferences,
   ProgressEvent,
   RemoveTrackResult,
+  SpotifyStatus,
   TrackRow,
   ValorAPI,
   WallpaperInfo,
@@ -40,7 +41,7 @@ function desktop(): ValorAPI {
   return api;
 }
 
-export type { AppInfo, ImportResult, ListeningStats, MigrationResult, PlayerState, Playlist, Preferences, ProgressEvent, RemoveTrackResult, TrackRow, WallpaperInfo };
+export type { AppInfo, ImportResult, ListeningStats, MigrationResult, PlayerState, Playlist, Preferences, ProgressEvent, RemoveTrackResult, SpotifyStatus, TrackRow, WallpaperInfo };
 
 export function nextRequestId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -117,6 +118,10 @@ export const downloadFromYouTube = (requestId: string, url: string, onProgress: 
   withProgress(requestId, onProgress, () => desktop().downloadYouTube(requestId, url));
 export const downloadFromSpotify = (requestId: string, link: string, onProgress: (p: ProgressEvent) => void) =>
   withProgress(requestId, onProgress, () => desktop().downloadSpotify(requestId, link));
+export const getSpotifyStatus = () => desktop().getSpotifyStatus();
+export const connectSpotify = (clientId: string) => desktop().connectSpotify(clientId);
+export const cancelSpotifyConnect = () => desktop().cancelSpotifyConnect();
+export const disconnectSpotify = () => desktop().disconnectSpotify();
 export const migrateBrowserExport = (requestId: string, onProgress: (p: ProgressEvent) => void) =>
   withProgress(requestId, onProgress, () => desktop().migrateBrowserExport(requestId));
 

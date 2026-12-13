@@ -1,10 +1,10 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent, type IpcMainEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, type IpcMainInvokeEvent, type IpcMainEvent } from 'electron';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  albumExists, clearAlbumArt, getAlbumArtFile, hasTitleArtist, createPlaylist, deletePlaylist, flushDb, getPlayerState, getPlaylists,
+  albumExists, clearAlbumArt, deleteSetting, getAlbumArtFile, hasTitleArtist, createPlaylist, deletePlaylist, flushDb, getPlayerState, getPlaylists,
   renamePlaylist, sanitizePlayerState, setAlbumArt, setFavorite, setPlayerState, setPlaylistTracks,
   clearWallpaperRow, deleteTrack, getDbPath, getListeningStats, getPreferences, getSetting,
   getTrackPaths, getTracks, getWallpaperRow, initDb, recordSegment, replaceTrackFile,
@@ -18,7 +18,8 @@ import { countOutcome, installWallpaper, readExportManifest, runMigration, type 
 import { parseAudioFile } from './lib/metadataParser';
 import { handleValorProtocol, registerValorScheme } from './lib/protocol';
 import { canonicalYouTubeUrl, downloadAudio, findTool, INSTALL_HINT } from './lib/youtube';
-import { fetchSpotifyList, parseSpotifyLink, youtubeSearchFor } from './lib/spotify';
+import { fetchPlaylistViaApi, fetchSpotifyList, parseSpotifyLink, youtubeSearchFor, type SpotifyList } from './lib/spotify';
+import { apiGet, authorizeUrl, exchangeCode, isClientId, pkcePair, REDIRECT_PORT, REDIRECT_URI, refreshTokens, SpotifyApiError, waitForCallback, type Tokens } from './lib/spotifyAuth';
 import type { AppInfo, ImportResult, ListeningSegment, WallpaperInfo } from './lib/valor-api-types';
 
 /* ------------------------------------------------------------ locations */
@@ -374,6 +375,109 @@ handle('library:downloadYouTube', async (requestId, rawUrl) => {
   return result;
 });
 
+/* ------------------------------------------- optional Spotify sign-in (PKCE) */
+
+let spotifyTokens: Tokens | null = null;
+let spotifyLogin: AbortController | null = null;
+
+function storedRefreshToken(): string | null {
+  const enc = getSetting('spotify:refresh');
+  if (!enc || !safeStorage.isEncryptionAvailable()) return null;
+  try {
+    return safeStorage.decryptString(Buffer.from(enc, 'base64'));
+  } catch {
+    return null;
+  }
+}
+
+/** The refresh token is stored encrypted with Windows DPAPI via safeStorage, never in plain text. */
+function storeRefreshToken(token: string): void {
+  setSetting('spotify:refresh', safeStorage.encryptString(token).toString('base64'));
+}
+
+/** Access token for the signed-in account, refreshed when needed; null when not connected. */
+async function spotifyAccessToken(force = false): Promise<string | null> {
+  const clientId = getSetting('spotify:clientId');
+  const refresh = spotifyTokens?.refreshToken ?? storedRefreshToken();
+  if (!clientId || !refresh) return null;
+  if (!force && spotifyTokens && spotifyTokens.expiresAt > Date.now()) return spotifyTokens.accessToken;
+  const t = await refreshTokens(clientId, refresh);
+  spotifyTokens = t;
+  if (t.refreshTokenRotated) storeRefreshToken(t.refreshToken);
+  return t.accessToken;
+}
+
+const spotifyStatus = () => ({
+  clientId: getSetting('spotify:clientId') ?? '',
+  connected: Boolean(getSetting('spotify:refresh')),
+  account: getSetting('spotify:account'),
+  redirectUri: REDIRECT_URI,
+});
+
+handle('spotify:status', () => spotifyStatus());
+
+handle('spotify:connect', async (clientId) => {
+  if (!isClientId(clientId)) throw new Error('A Spotify Client ID is 32 letters and digits (developer.spotify.com → your app → Settings).');
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows encryption is unavailable, so Valor cannot store a Spotify sign-in safely.');
+  spotifyLogin?.abort();
+  const login = new AbortController();
+  spotifyLogin = login;
+  try {
+    const { verifier, challenge } = pkcePair();
+    const state = crypto.randomBytes(16).toString('hex');
+    const callback = waitForCallback(state, 5 * 60_000, REDIRECT_PORT, login.signal);
+    callback.catch(() => {}); // awaited below; avoids an unhandled rejection while the browser opens
+    await shell.openExternal(authorizeUrl(clientId, challenge, state));
+    const tokens = await exchangeCode(clientId, await callback, verifier);
+    const me = await apiGet<{ display_name?: string; id?: string }>('https://api.spotify.com/v1/me', tokens.accessToken).catch(() => null);
+    setSetting('spotify:clientId', clientId);
+    storeRefreshToken(tokens.refreshToken);
+    setSetting('spotify:account', me?.display_name || me?.id || 'your Spotify account');
+    spotifyTokens = tokens;
+  } finally {
+    if (spotifyLogin === login) spotifyLogin = null;
+  }
+  return spotifyStatus();
+});
+
+handle('spotify:cancelConnect', () => {
+  spotifyLogin?.abort();
+});
+
+handle('spotify:disconnect', () => {
+  spotifyTokens = null;
+  deleteSetting('spotify:refresh');
+  deleteSetting('spotify:account');
+  return spotifyStatus();
+});
+
+/** Full playlist through the signed-in account, or null (with a reason) to fall back to the public embed. */
+async function readPlaylistWithAccount(id: string): Promise<{ list: SpotifyList | null; note: string | null }> {
+  let token: string | null;
+  try {
+    token = await spotifyAccessToken();
+  } catch {
+    return { list: null, note: 'Your Spotify sign-in has expired; reconnect it in Settings to get full playlists.' };
+  }
+  if (!token) return { list: null, note: null };
+  const read = () => fetchPlaylistViaApi(id, async () => (await spotifyAccessToken()) as string, apiGet);
+  try {
+    return { list: await read(), note: null };
+  } catch (err) {
+    if (err instanceof SpotifyApiError && err.status === 401) {
+      await spotifyAccessToken(true);
+      return { list: await read(), note: null };
+    }
+    if (err instanceof SpotifyApiError && err.status === 404) {
+      return { list: null, note: 'Spotify does not let apps read Spotify-owned (editorial) playlists, even when signed in.' };
+    }
+    if (err instanceof SpotifyApiError) {
+      return { list: null, note: `Spotify refused full access to this playlist (${err.message}).` };
+    }
+    throw err;
+  }
+}
+
 /* -------------------------------------------------------- Spotify → MP3 */
 
 handle('library:downloadSpotify', async (requestId, rawLink) => {
@@ -391,11 +495,12 @@ handle('library:downloadSpotify', async (requestId, rawLink) => {
   const tmp = path.join(dataDir, 'downloads', crypto.randomUUID());
   try {
     progress(id, 0, 0, 'Reading the Spotify track list…');
-    const list = await fetchSpotifyList(link.kind, link.id);
+    const viaAccount = link.kind === 'playlist' ? await readPlaylistWithAccount(link.id) : { list: null, note: null };
+    const list = viaAccount.list ?? (await fetchSpotifyList(link.kind, link.id));
     if (list.tracks.length === 0) return fail('That Spotify item has no songs Valor can read.');
-    if (list.total && list.total > list.tracks.length) {
-      result.note = `Spotify only shares the first ${list.tracks.length} of ${list.total} songs in this playlist without signing in, so Valor works through those ${list.tracks.length}.`;
-    }
+    if (!viaAccount.list && list.total && list.total > list.tracks.length) {
+      result.note = `${viaAccount.note ? `${viaAccount.note} ` : ''}Spotify only shares the first ${list.tracks.length} of ${list.total} songs without signing in, so Valor works through those ${list.tracks.length}.${viaAccount.note || getSetting('spotify:refresh') ? '' : ' Connect your Spotify account in Settings to get whole playlists.'}`;
+    } else if (viaAccount.note) result.note = viaAccount.note;
     const destDir = path.join(musicDir(), 'Spotify', link.kind === 'track' ? '' : safeName(list.name));
     await ensureWritable(destDir);
     await fs.promises.mkdir(tmp, { recursive: true });

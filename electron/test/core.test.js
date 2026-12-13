@@ -217,3 +217,41 @@ test('Spotify: links, embed parsing, YouTube search terms', () => {
     matchFilter: 'duration >= 180 & duration <= 220',
   });
 });
+
+test('Spotify sign-in: PKCE, loopback callback, API paging', async () => {
+  const auth = require('../dist/lib/spotifyAuth.js');
+  const sp = require('../dist/lib/spotify.js');
+  const pair = auth.pkcePair();
+  assert.match(pair.verifier, /^[A-Za-z0-9_-]{43,128}$/);
+  assert.strictEqual(pair.challenge, require('node:crypto').createHash('sha256').update(pair.verifier).digest('base64url'));
+  assert.ok(auth.isClientId('0123456789abcdef0123456789ABCDEF'));
+  assert.ok(!auth.isClientId('0123456789abcdef'));
+  const u = new URL(auth.authorizeUrl('0123456789abcdef0123456789abcdef', 'ch', 'st'));
+  assert.strictEqual(u.origin, 'https://accounts.spotify.com');
+  assert.strictEqual(u.searchParams.get('redirect_uri'), auth.REDIRECT_URI);
+  assert.ok(!u.searchParams.has('client_secret'));
+
+  const port = 43799;
+  const wait = auth.waitForCallback('good', 5000, port);
+  const forged = await fetch(`http://127.0.0.1:${port}/callback?code=evil&state=bad`);
+  assert.match(await forged.text(), /not accepted/);
+  await fetch(`http://127.0.0.1:${port}/callback?code=thecode&state=good`);
+  assert.strictEqual(await wait, 'thecode');
+  const denied = assert.rejects(auth.waitForCallback('s', 5000, port), /cancelled/);
+  await fetch(`http://127.0.0.1:${port}/callback?error=access_denied&state=s`);
+  await denied;
+
+  const pages = {
+    'https://api.spotify.com/v1/playlists/P': { name: 'Big' },
+    'https://api.spotify.com/v1/playlists/P/items?limit=100&offset=0': {
+      total: 3, next: 'https://api.spotify.com/v1/playlists/P/items?limit=100&offset=100',
+      items: [{ item: { type: 'track', name: 'A', duration_ms: 1000, artists: [{ name: 'X' }], album: { name: 'L' } } }, { item: { type: 'episode', name: 'Pod' } }],
+    },
+    'https://api.spotify.com/v1/playlists/P/items?limit=100&offset=100': { total: 3, next: null, items: [{ track: { name: 'B', artists: [] } }, { item: null }] },
+  };
+  const list = await sp.fetchPlaylistViaApi('P', async () => 't', async (url) => pages[url]);
+  assert.deepStrictEqual(list, {
+    kind: 'playlist', name: 'Big', total: 3,
+    tracks: [{ title: 'A', artists: 'X', durationSec: 1, album: 'L' }, { title: 'B', artists: '', durationSec: 0, album: undefined }],
+  });
+});

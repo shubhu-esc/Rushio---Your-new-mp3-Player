@@ -114,3 +114,50 @@ export function youtubeSearchFor(track: SpotifyTrack): { query: string; matchFil
     matchFilter: `duration >= ${Math.max(1, track.durationSec - slack)} & duration <= ${track.durationSec + slack}`,
   };
 }
+
+/* ------------------------------------------- full playlists via the Web API */
+
+interface ApiTrack {
+  type?: string;
+  name?: string;
+  duration_ms?: number;
+  artists?: Array<{ name?: string }>;
+  album?: { name?: string };
+}
+interface ApiPage {
+  items?: Array<{ item?: ApiTrack | null; track?: ApiTrack | null }>;
+  next?: string | null;
+  total?: number;
+}
+
+/** One page of GET /playlists/{id}/items → tracks (Feb 2026 field `item`, older `track`). Skips episodes and removed songs. */
+export function tracksFromApiPage(page: ApiPage): SpotifyTrack[] {
+  return (page.items ?? [])
+    .map((entry) => entry.item ?? entry.track)
+    .filter((t): t is ApiTrack => Boolean(t?.name) && (t?.type ?? 'track') === 'track')
+    .map((t) => ({
+      title: String(t.name),
+      artists: (t.artists ?? []).map((a) => a.name).filter(Boolean).join(', '),
+      durationSec: t.duration_ms ? Math.round(t.duration_ms / 1000) : 0,
+      album: t.album?.name || undefined,
+    }));
+}
+
+/** Reads every song of a playlist through the signed-in account (100 per request). */
+export async function fetchPlaylistViaApi(
+  id: string,
+  token: () => Promise<string>,
+  get: <T>(url: string, accessToken: string) => Promise<T>,
+): Promise<SpotifyList> {
+  const meta = await get<{ name?: string }>(`https://api.spotify.com/v1/playlists/${id}`, await token());
+  const tracks: SpotifyTrack[] = [];
+  let total: number | null = null;
+  let url: string | null = `https://api.spotify.com/v1/playlists/${id}/items?limit=100&offset=0`;
+  for (let pages = 0; url && pages < 200; pages += 1) {
+    const page: ApiPage = await get<ApiPage>(url, await token());
+    total = page.total ?? total;
+    tracks.push(...tracksFromApiPage(page));
+    url = page.next ?? null;
+  }
+  return { kind: 'playlist', name: meta.name || 'Spotify playlist', tracks, total };
+}

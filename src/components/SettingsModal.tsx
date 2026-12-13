@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { WALLPAPER_ACCEPT_ATTR } from '../utils/mediaSupport';
 import { CloseIcon, KoiIcon, SettingsIcon } from './Icons';
 import type { AppInfo, MigrationResult } from '../storage/storageService';
+import { SpotifySettings } from './SpotifySettings';
 import './SettingsModal.css';
 
 export type ThemeId = 'koi-amber' | 'deep-moss' | 'crimson-slate';
@@ -464,6 +465,8 @@ export function SettingsModal({
               </button>
             </div>
           </section>
+
+          {isElectron && <SpotifySettings />}
 
           <section className="settings-group">
             <h3>Keyboard Shortcuts</h3>
