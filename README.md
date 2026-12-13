@@ -67,6 +67,17 @@ Full audio, video and wallpaper files are never stored in the database or in Ind
 * Progress is shown in the import bar, and **Cancel** stops yt-dlp and ffmpeg.
 * Only download content you have the right to keep, such as your own uploads, Creative Commons music, or material you have permission to save. Downloading may be against YouTube's Terms of Service.
 
+## Add from Spotify (songs, albums, playlists)
+
+**FROM SPOTIFY** takes a Spotify song, album or playlist link (in Spotify, **Share → Copy link**) and adds each song to your library as an MP3, under `Music\Spotify\<playlist or album name>\`.
+
+* **Where the audio comes from.** Spotify's own audio is DRM-protected, and Valor does not download it or try to get around that. Valor reads the public song list (title, artists, length) from Spotify's embed page, with no login or API key. Then, for each song, it uses yt-dlp to search YouTube and downloads the first result whose length is within about 10 % (at least 20 s) of the Spotify length. Usually this is the official upload, but sometimes it is a different version.
+* Songs keep Spotify's title and artist names. Album names are known only for album links. Cover art is the YouTube thumbnail.
+* Songs whose title and artist are already in your library are skipped without downloading, so running the same playlist again only fetches what is new or failed. A song with no good match is listed in the result, and the rest continue.
+* **Playlist size.** Without signing in, Spotify shares only the first **100** songs of a playlist. Valor reads the real song count and tells you when a playlist was cut short, for example *first 100 of 150*. Only public playlists work.
+* It needs the same yt-dlp and ffmpeg as the YouTube import. Songs download one at a time, so a large playlist takes a while. Progress shows *n of m* with the current song, and **Cancel** stops cleanly.
+* Only download music you have the right to keep. This may be against the Terms of Service of Spotify and YouTube.
+
 ## Wallpaper
 
 **Settings → Choose Wallpaper** accepts an image (JPG, PNG, WebP, GIF, AVIF, BMP) or a video (MP4, M4V, WebM, OGV, MOV). The file is copied into `Wallpapers\`. Videos play muted and loop.
@@ -130,7 +141,7 @@ If export isn't possible (Firefox and Safari cannot write folders), use a curren
 
 ## Security design
 
-* Valor itself makes no network requests. The only network use is the optional YouTube download, which yt-dlp performs only when you click Download.
+* Valor makes no network requests of its own except when you click Download in **From YouTube** or **From Spotify**. Spotify imports read the public embed and playlist pages on open.spotify.com from the main process. All media downloads are done by yt-dlp.
 * The renderer runs with `contextIsolation: true`, `nodeIntegration: false` and `sandbox: true`. It loads only the bundled `dist/index.html`, under a strict Content-Security-Policy. New windows and navigation away from the app are blocked.
 * The preload script exposes a small, typed `window.valorAPI` (see `electron/lib/valor-api-types.ts`). It gives no access to `ipcRenderer`, `fs` or Node.js.
 * The renderer never sends a file path to the main process. Every file and folder is chosen in a native dialog opened by the main process. IPC requests are checked for sender origin, argument type and value range, and preferences are validated field by field.
@@ -148,6 +159,7 @@ electron/lib/media.ts       validation, hashing, copying, metadata ingest
 electron/lib/migration.ts   browser-export migration, wallpaper install
 electron/lib/protocol.ts    valor:// media protocol
 electron/lib/youtube.ts     YouTube link validation and yt-dlp runner
+electron/lib/spotify.ts     Spotify link parsing, public track lists, YouTube match search
 electron/lib/metadataParser.ts  Node port of src/audio/metadataParser.ts
 electron/test/core.test.js  self-checks (npm test)
 src/player/queue.ts         queue, shuffle and repeat logic (tested by src/player/queue.test.ts)
@@ -165,5 +177,6 @@ src/storage/storageService.ts  the only place the UI touches storage
 * Changing the media folder does not move files that were already imported.
 * Database writes are batched. If Windows kills Valor within about 0.3 s of a change, that change can be lost. Imported files stay in the media folder and can be re-imported, and duplicates are skipped.
 * Favorites, playlists and Recently played exist only in the desktop app, not in the legacy browser build.
+* Spotify imports get at most 100 songs per playlist (a Spotify limit without signing in), and depend on Spotify's public embed page, which Spotify can change at any time.
 * Valor does not send the playback position to Windows, so the media flyout has no seek bar.
 * Some formats, such as `.mov` video and certain AAC variants, depend on what Chromium can decode. Files that cannot be played show a clear error.

@@ -643,3 +643,10 @@ export function getAlbumArtFile(trackId: string): string | null {
   const coverTrackId = decodeURIComponent(t.artUrl.slice('valor://cover/'.length));
   return getTrackPaths(coverTrackId)?.coverPath ?? null;
 }
+
+/** True when the library already has a song with this title and artist (case-insensitive). */
+export function hasTitleArtist(title: string, artist: string): boolean {
+  return Boolean(
+    one('SELECT 1 AS x FROM tracks WHERE lower(trim(title)) = lower(trim(?)) AND lower(trim(artist)) = lower(trim(?))', [title, artist]),
+  );
+}

@@ -42,6 +42,8 @@ export interface ImportResult {
   failed: number;
   cancelled: boolean;
   errors: string[];
+  /** Extra information for the user, e.g. a Spotify playlist that was only partly readable. */
+  note?: string;
 }
 
 export interface Preferences {
@@ -155,6 +157,8 @@ export interface ValorAPI {
   importFolder: (requestId: string) => Promise<ImportResult | null>;
   /** Downloads one YouTube video as MP3 with the user's yt-dlp + ffmpeg and imports it. Cancel with cancelOperation. */
   downloadYouTube: (requestId: string, url: string) => Promise<ImportResult>;
+  /** Spotify song/album/playlist: reads the track list and downloads matching audio from YouTube. */
+  downloadSpotify: (requestId: string, link: string) => Promise<ImportResult>;
   cancelOperation: (requestId: string) => void;
   /** Asks for confirmation in a native dialog, then removes the entry (and optionally Valor's copy). */
   removeTrack: (id: string) => Promise<RemoveTrackResult>;

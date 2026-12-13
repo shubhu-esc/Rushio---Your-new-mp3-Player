@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  albumExists, clearAlbumArt, getAlbumArtFile, createPlaylist, deletePlaylist, flushDb, getPlayerState, getPlaylists,
+  albumExists, clearAlbumArt, getAlbumArtFile, hasTitleArtist, createPlaylist, deletePlaylist, flushDb, getPlayerState, getPlaylists,
   renamePlaylist, sanitizePlayerState, setAlbumArt, setFavorite, setPlayerState, setPlaylistTracks,
   clearWallpaperRow, deleteTrack, getDbPath, getListeningStats, getPreferences, getSetting,
   getTrackPaths, getTracks, getWallpaperRow, initDb, recordSegment, replaceTrackFile,
@@ -18,6 +18,7 @@ import { countOutcome, installWallpaper, readExportManifest, runMigration, type 
 import { parseAudioFile } from './lib/metadataParser';
 import { handleValorProtocol, registerValorScheme } from './lib/protocol';
 import { canonicalYouTubeUrl, downloadAudio, findTool, INSTALL_HINT } from './lib/youtube';
+import { fetchSpotifyList, parseSpotifyLink, youtubeSearchFor } from './lib/spotify';
 import type { AppInfo, ImportResult, ListeningSegment, WallpaperInfo } from './lib/valor-api-types';
 
 /* ------------------------------------------------------------ locations */
@@ -364,6 +365,81 @@ handle('library:downloadYouTube', async (requestId, rawUrl) => {
       result.failed = 1;
       const e = err as NodeJS.ErrnoException;
       result.errors.push(e.code === 'ENOENT' ? `yt-dlp could not be started. ${INSTALL_HINT}` : `Download failed: ${e.message}`);
+    }
+  } finally {
+    downloads.delete(id);
+    cancelled.delete(id);
+    await fs.promises.rm(tmp, { recursive: true, force: true }).catch(() => {});
+  }
+  return result;
+});
+
+/* -------------------------------------------------------- Spotify → MP3 */
+
+handle('library:downloadSpotify', async (requestId, rawLink) => {
+  const id = str(requestId);
+  const fail = (message: string): ImportResult => ({ imported: 0, duplicates: 0, unsupported: 0, failed: 1, cancelled: false, errors: [message] });
+  const link = typeof rawLink === 'string' && rawLink.length <= 2000 ? parseSpotifyLink(rawLink) : null;
+  if (!link) return fail('That is not a Spotify song, album or playlist link. Use Share → Copy link in Spotify.');
+  const ytDlp = findTool('yt-dlp');
+  const ffmpeg = findTool('ffmpeg');
+  if (!ytDlp || !ffmpeg) return fail(`Spotify download needs ${!ytDlp ? 'yt-dlp' : ''}${!ytDlp && !ffmpeg ? ' and ' : ''}${!ffmpeg ? 'ffmpeg' : ''}, which Valor does not include. ${INSTALL_HINT}`);
+
+  const controller = new AbortController();
+  downloads.set(id, controller);
+  const result: ImportResult = { imported: 0, duplicates: 0, unsupported: 0, failed: 0, cancelled: false, errors: [] };
+  const tmp = path.join(dataDir, 'downloads', crypto.randomUUID());
+  try {
+    progress(id, 0, 0, 'Reading the Spotify track list…');
+    const list = await fetchSpotifyList(link.kind, link.id);
+    if (list.tracks.length === 0) return fail('That Spotify item has no songs Valor can read.');
+    if (list.total && list.total > list.tracks.length) {
+      result.note = `Spotify only shares the first ${list.tracks.length} of ${list.total} songs in this playlist without signing in, so Valor works through those ${list.tracks.length}.`;
+    }
+    const destDir = path.join(musicDir(), 'Spotify', link.kind === 'track' ? '' : safeName(list.name));
+    await ensureWritable(destDir);
+    await fs.promises.mkdir(tmp, { recursive: true });
+    const jsRuntime = findTool('node');
+
+    for (let i = 0; i < list.tracks.length; i += 1) {
+      if (controller.signal.aborted) break;
+      const t = list.tracks[i];
+      const label = `${t.title} — ${t.artists}`;
+      if (hasTitleArtist(t.title, t.artists)) {
+        result.duplicates += 1; // already in the library: skip without downloading
+        continue;
+      }
+      progress(id, i + 1, list.tracks.length, label);
+      const { query, matchFilter } = youtubeSearchFor(t);
+      const dir = path.join(tmp, String(i));
+      try {
+        await fs.promises.mkdir(dir, { recursive: true });
+        const file = await downloadAudio({
+          url: query,
+          matchFilter,
+          outDir: dir,
+          ytDlp,
+          ffmpeg,
+          jsRuntime,
+          signal: controller.signal,
+          onProgress: (pct) => progress(id, i + 1, list.tracks.length, `${label} · ${Math.round(pct)}%`),
+        });
+        // Spotify's names, not the YouTube video's, so songs group and match correctly.
+        countOutcome(result, await ingestAudio(file, destDir, coverCacheDir, { title: t.title, artist: t.artists, album: t.album }));
+      } catch (err) {
+        if (controller.signal.aborted) break;
+        result.failed += 1;
+        result.errors.push(`${label}: ${(err as Error).message}`);
+      } finally {
+        await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+    result.cancelled = controller.signal.aborted;
+  } catch (err) {
+    if (controller.signal.aborted) result.cancelled = true;
+    else {
+      result.failed += 1;
+      result.errors.push((err as Error).message);
     }
   } finally {
     downloads.delete(id);

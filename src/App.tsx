@@ -71,6 +71,7 @@ import {
   importFiles as serviceImportFiles,
   importFolder as serviceImportFolder,
   downloadFromYouTube,
+  downloadFromSpotify,
   cancelOperation as serviceCancelImport,
   removeLibraryTrack,
   relinkTrack,
@@ -1527,6 +1528,49 @@ export function App() {
     );
   };
 
+  const handleSpotifyDownload = async (link: string) => {
+    const requestId = nextRequestId('sp');
+    setImportRequestId(requestId);
+    setImportProgress({ current: 0, total: 0, fileName: 'Reading the Spotify track list…' });
+    let summary: ImportResult;
+    try {
+      summary = await downloadFromSpotify(requestId, link, (p) =>
+        setImportProgress({ current: p.current, total: p.total, fileName: p.fileName }),
+      );
+    } catch (err) {
+      summary = { imported: 0, duplicates: 0, unsupported: 0, failed: 1, cancelled: false, errors: [errText(err)] };
+    } finally {
+      setImportProgress(null);
+      setImportRequestId(null);
+    }
+    await refreshLibrary();
+    if (summary.imported > 0) {
+      setActiveNav('songs');
+      setSelectedAlbumFilter(null);
+      setSelectedArtistFilter(null);
+      setSongFilter('recent-added');
+    }
+    const onlyError = summary.imported === 0 && summary.duplicates === 0 && summary.failed > 0;
+    setStatusBanner({
+      tone: summary.failed > 0 ? 'error' : 'info',
+      message: onlyError
+        ? summary.errors[0] ?? 'Spotify download failed.'
+        : `Spotify: ${summarizeImport(summary).replace(/duplicates? skipped/, 'already in library')}${summary.note ? `. ${summary.note}` : ''}`,
+      details: !onlyError && summary.errors.length > 0 ? summary.errors.slice(0, 8) : undefined,
+    });
+  };
+
+  const handleOpenSpotifyDialog = () =>
+    setNameDialog({
+      title: 'Add from Spotify (MP3)',
+      initial: '',
+      confirmLabel: 'Download',
+      maxLength: 2000,
+      placeholder: 'https://open.spotify.com/playlist/…',
+      hint: 'Paste a Spotify song, album or playlist link (Share → Copy link). Spotify audio is protected, so Valor reads the song list from Spotify and downloads a matching recording from YouTube for each song, using yt-dlp and ffmpeg. Matches can occasionally be a different version. Songs already in your library are skipped. Large playlists take a while; you can cancel at any time. Only download music you have the right to keep.',
+      onSubmit: (link) => void handleSpotifyDownload(link),
+    });
+
   const handleOpenYouTubeDialog = () =>
     setNameDialog({
       title: 'Add from YouTube (MP3)',
@@ -2425,6 +2469,17 @@ export function App() {
                 title="Download one YouTube video's audio as MP3 (needs yt-dlp and ffmpeg)"
               >
                 FROM YOUTUBE
+              </button>
+            )}
+            {isElectronApp && (
+              <button
+                type="button"
+                className="import-btn"
+                disabled={Boolean(importProgress)}
+                onClick={handleOpenSpotifyDialog}
+                title="Download a Spotify song, album or playlist as MP3 (audio matched on YouTube; needs yt-dlp and ffmpeg)"
+              >
+                FROM SPOTIFY
               </button>
             )}
           </div>

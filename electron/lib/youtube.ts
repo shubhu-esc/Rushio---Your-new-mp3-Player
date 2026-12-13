@@ -60,7 +60,10 @@ export const INSTALL_HINT =
   'Install them once from a terminal:  winget install yt-dlp.yt-dlp  and  winget install Gyan.FFmpeg  — then restart Valor.';
 
 export interface DownloadOptions {
+  /** A validated video URL, or a ytsearchN: query built by Valor. */
   url: string;
+  /** With a search: only accept results matching this yt-dlp filter, and take the first. */
+  matchFilter?: string | null;
   outDir: string;
   ytDlp: string;
   ffmpeg: string;
@@ -81,6 +84,8 @@ export function downloadAudio(opts: DownloadOptions): Promise<string> {
       '--force-ipv4',
       '--socket-timeout', '30',
       ...(opts.jsRuntime ? ['--js-runtimes', `node:${opts.jsRuntime}`] : []),
+      ...(opts.matchFilter ? ['--match-filter', opts.matchFilter] : []),
+      '--max-downloads', '1',
       '--progress',
       '--extract-audio',
       '--audio-format', 'mp3',
@@ -130,7 +135,9 @@ export function downloadAudio(opts: DownloadOptions): Promise<string> {
     child.on('close', (code) => {
       opts.signal.removeEventListener('abort', onAbort);
       if (opts.signal.aborted) reject(new Error('cancelled'));
-      else if (code === 0 && file && fs.existsSync(file)) resolve(file);
+      // 101 = stopped after --max-downloads, i.e. success.
+      else if ((code === 0 || code === 101) && file && fs.existsSync(file)) resolve(file);
+      else if ((code === 0 || code === 101) && !errors.length) reject(new Error('No matching audio was found on YouTube.'));
       else reject(new Error(errors.slice(-2).join(' ') || `yt-dlp exited with code ${code}`));
     });
   });

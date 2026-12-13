@@ -179,3 +179,41 @@ test('YouTube links: only single videos, rebuilt from the ID', () => {
     'https://www.youtube.com/watch?v=short',
   ]) assert.strictEqual(c(bad), null, bad);
 });
+
+test('Spotify: links, embed parsing, YouTube search terms', () => {
+  const sp = require('../dist/lib/spotify.js');
+  const id = '37i9dQZF1DXcBWIGoYBM5M';
+  for (const ok of [
+    `https://open.spotify.com/playlist/${id}?si=abc`,
+    `https://open.spotify.com/intl-de/playlist/${id}`,
+    `https://open.spotify.com/embed/playlist/${id}`,
+    `spotify:playlist:${id}`,
+  ]) assert.deepStrictEqual(sp.parseSpotifyLink(ok), { kind: 'playlist', id }, ok);
+  assert.deepStrictEqual(sp.parseSpotifyLink('https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT'), { kind: 'track', id: '4cOdK2wGLETKBW3PvgPWqT' });
+  for (const bad of [
+    `https://evil.com/playlist/${id}`,
+    `http://open.spotify.com/playlist/${id}`,
+    `https://open.spotify.com/artist/${id}`,
+    'https://open.spotify.com/playlist/short',
+    `https://open.spotify.com.evil.com/playlist/${id}`,
+    'nonsense',
+  ]) assert.strictEqual(sp.parseSpotifyLink(bad), null, bad);
+
+  const page = (entity) =>
+    `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { state: { data: { entity } } } } })}</script></html>`;
+  const pl = sp.parseEmbedHtml(page({ name: 'Mix', trackList: [
+    { title: 'A', subtitle: 'X, Y', duration: 200000, entityType: 'track' },
+    { title: 'Ep', subtitle: 'Pod', duration: 1, entityType: 'episode' },
+  ] }), 'playlist');
+  assert.deepStrictEqual(pl, { kind: 'playlist', name: 'Mix', tracks: [{ title: 'A', artists: 'X, Y', durationSec: 200, album: undefined }] });
+  const al = sp.parseEmbedHtml(page({ name: 'LP', trackList: [{ title: 'B', subtitle: 'Z', duration: 60000 }] }), 'album');
+  assert.strictEqual(al.tracks[0].album, 'LP');
+  const tr = sp.parseEmbedHtml(page({ name: 'Song', duration: 213000, artists: [{ name: 'Rick' }] }), 'track');
+  assert.deepStrictEqual(tr.tracks, [{ title: 'Song', artists: 'Rick', durationSec: 213 }]);
+  assert.throws(() => sp.parseEmbedHtml('<html></html>', 'track'));
+
+  assert.deepStrictEqual(sp.youtubeSearchFor({ title: 'A', artists: 'X, Y', durationSec: 200 }), {
+    query: 'ytsearch5:X - A audio',
+    matchFilter: 'duration >= 180 & duration <= 220',
+  });
+});
