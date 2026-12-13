@@ -2572,6 +2572,7 @@ export function App() {
           <VinylDisc
             variant="blaze"
             spinning={isPlaying && activeTrack?.source === 'imported' && !stillBackground}
+            coverUrl={activeTrack?.source === 'imported' ? activeTrack.coverUrl : undefined}
           />
         </button>
       </div>
@@ -3242,6 +3243,7 @@ export function App() {
           isPlaying={isPlaying}
           currentTimeSec={currentTimeSec}
           durationSec={activeTrack?.durationSec ?? 0}
+          coverUrl={activeTrack?.source === 'imported' ? activeTrack.coverUrl : undefined}
           onTogglePlay={handleTogglePlay}
           onPrev={() => handleStepTrack(-1)}
           onNext={() => handleStepTrack(1)}

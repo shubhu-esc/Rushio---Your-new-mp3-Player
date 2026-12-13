@@ -1,3 +1,5 @@
+import { useId } from 'react';
+
 interface VinylDiscProps {
   className?: string;
   spinning?: boolean;
@@ -6,6 +8,8 @@ interface VinylDiscProps {
   accentColor?: string;
   variant?: 'blaze' | 'geometric' | 'rings';
   size?: number | string;
+  /** Cover art shown as the round centre label; without it the stamp design is drawn. */
+  coverUrl?: string;
 }
 
 export function VinylDisc({
@@ -16,7 +20,9 @@ export function VinylDisc({
   accentColor = '#111111',
   variant = 'blaze',
   size = '100%',
+  coverUrl,
 }: VinylDiscProps) {
+  const labelClip = `vinyl-label-${useId()}`;
   return (
     <svg
       viewBox="0 0 400 400"
@@ -70,8 +76,30 @@ export function VinylDisc({
       {/* Subtle specular sheen */}
       <circle cx="200" cy="200" r="190" fill="url(#vinylSheen)" />
 
+      {coverUrl && (
+        <g>
+          <clipPath id={labelClip}>
+            <circle cx="200" cy="200" r="100" />
+          </clipPath>
+          <circle cx="200" cy="200" r="102" fill={accentColor} />
+          <image
+            href={coverUrl}
+            x="100"
+            y="100"
+            width="200"
+            height="200"
+            preserveAspectRatio="xMidYMid slice"
+            clipPath={`url(#${labelClip})`}
+          />
+          <circle cx="200" cy="200" r="100" fill="none" stroke="rgba(0,0,0,0.35)" strokeWidth="3" />
+          {/* Spindle hole with a small paper ring, like a real pressing. */}
+          <circle cx="200" cy="200" r="13" fill="var(--vinyl-label)" />
+          <circle cx="200" cy="200" r="7.5" fill="#171717" />
+        </g>
+      )}
+
       {/* Center stamp graphic */}
-      {variant === 'blaze' && (
+      {!coverUrl && variant === 'blaze' && (
         <g transform="rotate(-14 200 200)">
           {/* Signature black circle accent near top-right */}
           <circle cx="296" cy="96" r="22" fill={accentColor} />
@@ -93,14 +121,14 @@ export function VinylDisc({
         </g>
       )}
 
-      {variant === 'geometric' && (
+      {!coverUrl && variant === 'geometric' && (
         <g>
           <circle cx="200" cy="200" r="82" fill="var(--vinyl-label)" />
           <polygon points="200,136 254,232 146,232" fill={accentColor} opacity="0.88" />
         </g>
       )}
 
-      {variant === 'rings' && (
+      {!coverUrl && variant === 'rings' && (
         <g>
           <circle cx="200" cy="200" r="84" fill="var(--vinyl-label)" />
           <circle cx="200" cy="200" r="56" fill="none" stroke={accentColor} strokeWidth="8" />
@@ -108,9 +136,13 @@ export function VinylDisc({
       )}
 
       {/* Center white circle & spindle hole */}
-      <circle cx="200" cy="200" r="54" fill="var(--vinyl-label)" />
-      <circle cx="200" cy="200" r="54" fill="none" stroke="rgba(0,0,0,0.08)" strokeWidth="2" />
-      <circle cx="200" cy="200" r="7.5" fill="#171717" />
+      {!coverUrl && (
+        <>
+          <circle cx="200" cy="200" r="54" fill="var(--vinyl-label)" />
+          <circle cx="200" cy="200" r="54" fill="none" stroke="rgba(0,0,0,0.08)" strokeWidth="2" />
+          <circle cx="200" cy="200" r="7.5" fill="#171717" />
+        </>
+      )}
     </svg>
   );
 }

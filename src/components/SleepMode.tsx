@@ -9,6 +9,7 @@ interface SleepModeProps {
   isPlaying: boolean;
   currentTimeSec: number;
   durationSec: number;
+  coverUrl?: string;
   onTogglePlay: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -16,7 +17,7 @@ interface SleepModeProps {
 }
 
 /** Sleep mode: the whole window becomes one turning record. Controls fade out while the mouse rests. */
-export function SleepMode({ title, artist, isPlaying, currentTimeSec, durationSec, onTogglePlay, onPrev, onNext, onWake }: SleepModeProps) {
+export function SleepMode({ title, artist, isPlaying, currentTimeSec, durationSec, coverUrl, onTogglePlay, onPrev, onNext, onWake }: SleepModeProps) {
   const [resting, setResting] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const timer = useRef(0);
@@ -66,7 +67,7 @@ export function SleepMode({ title, artist, isPlaying, currentTimeSec, durationSe
 
       <div className="sleep-record">
         <div className="sleep-record-glow" aria-hidden="true" />
-        <VinylDisc variant="blaze" spinning={isPlaying} className="sleep-disc" />
+        <VinylDisc variant="blaze" spinning={isPlaying} className="sleep-disc" coverUrl={coverUrl} />
       </div>
 
       <div className="sleep-info">
