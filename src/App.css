@@ -1547,8 +1547,8 @@ html {
   flex: 0 0 auto;
 }
 
-/* Wide windows (1200px+, where the strip is wide enough): the import actions live in the left strip as a quiet column under "Ask Valor". */
-@media (min-width: 1200px) {
+/* Wide and tall windows (1200x640+, where the strip has room above the record): the import actions live in the left strip as a quiet column under "Ask Valor". */
+@media (min-width: 1200px) and (min-height: 640px) {
   .import-actions {
     position: fixed;
     top: 164px;
@@ -1616,5 +1616,25 @@ html {
     width: calc(clamp(120px, 14vw, 220px) - 52px);
     padding: 8px 12px;
     border-radius: 10px;
+  }
+}
+
+/* Small windows: keep every control reachable. */
+.nav-pill-btn svg {
+  flex-shrink: 0;
+}
+
+/* The corner record is decoration; where it would sit on top of the content, leave it out. Sleep mode is still in Ask Valor ("sleep"). */
+@media (max-width: 900px), (max-height: 560px) {
+  .hero-vinyl-stage {
+    display: none;
+  }
+}
+
+/* The fixed player covers less of a small window. */
+@media (max-width: 900px), (max-height: 680px) {
+  .compact-player {
+    transform: scale(0.8);
+    transform-origin: bottom right;
   }
 }
