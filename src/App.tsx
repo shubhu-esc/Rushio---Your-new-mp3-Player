@@ -2787,7 +2787,6 @@ export function App() {
         <section className="library-section" aria-label={sectionLabel}>
           <div className="library-section-header">
             <div className="library-section-title">
-              <span className="section-dot" aria-hidden="true" />
               <h2>{sectionLabel}</h2>
               {activeAlbumObj && (
                 <button
@@ -2818,7 +2817,7 @@ export function App() {
               )}
             </div>
 
-            <div className="import-actions">
+            <div className="import-actions" role="group" aria-label="Add music">
               <button
                 type="button"
                 className="import-btn is-primary"

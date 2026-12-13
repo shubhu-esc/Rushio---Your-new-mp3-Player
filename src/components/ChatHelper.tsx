@@ -47,7 +47,6 @@ export function ChatHelper({ answer }: { answer: (text: string) => string }) {
   if (!open) {
     return (
       <button type="button" className="chat-tab" onClick={() => setOpen(true)} aria-expanded="false">
-        <span className="chat-tab-dot" aria-hidden="true" />
         Ask Valor
       </button>
     );
@@ -65,7 +64,6 @@ export function ChatHelper({ answer }: { answer: (text: string) => string }) {
       }}
     >
       <header className="chat-head">
-        <span className="chat-tab-dot" aria-hidden="true" />
         <strong>Ask Valor</strong>
         <span className="chat-note">Works offline</span>
         <button type="button" className="chat-close" onClick={() => setOpen(false)} aria-label="Close chat">

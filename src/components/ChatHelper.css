@@ -1,7 +1,7 @@
 /* Folded tab in the left strip, under the wordmark. */
 .chat-tab {
   position: fixed;
-  top: 92px;
+  top: 104px;
   left: 30px;
   z-index: 40;
   display: inline-flex;
@@ -26,18 +26,11 @@
   transform: translateX(2px);
 }
 
-.chat-tab-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent-primary);
-  box-shadow: 0 0 0 3px var(--accent-glow);
-}
 
 /* Opened: the tab grows from its own corner into the chat panel. */
 .chat-panel {
   position: fixed;
-  top: 92px;
+  top: 104px;
   left: 22px;
   z-index: 40;
   width: min(330px, calc(100vw - 44px));
