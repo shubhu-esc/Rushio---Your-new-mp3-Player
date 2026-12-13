@@ -972,3 +972,247 @@
     text-align: center;
   }
 }
+
+/* Track row actions: favorite + more menu */
+.track-card-wrap:has(.track-actions) .track-card {
+  padding-right: 74px;
+}
+
+.track-actions {
+  position: absolute;
+  right: 10px;
+  z-index: 3;
+  display: flex;
+  gap: 4px;
+}
+
+.track-action-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+
+.track-action-btn:hover,
+.track-action-btn[aria-expanded='true'] {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.track-action-btn.is-favorite {
+  color: #ff8d86;
+}
+
+.track-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 210px;
+  max-height: 340px;
+  overflow: auto;
+  display: grid;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-modal);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+}
+
+.track-menu button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.82rem;
+  text-align: left;
+}
+
+.track-menu button:hover,
+.track-menu button:focus-visible {
+  background: var(--surface-card-active);
+}
+
+.track-menu button.is-danger {
+  color: #ff9c94;
+}
+
+.track-menu-label {
+  padding: 6px 10px 2px;
+  font-size: 0.66rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.track-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-subtle);
+}
+
+/* Songs filter + sort */
+.songs-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start; /* keep Sort left, clear of the fixed player dock */
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.songs-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.songs-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill, 999px);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-pill);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+
+.songs-filter-btn.is-active {
+  color: var(--text-on-accent);
+  background: var(--accent-primary);
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.songs-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.songs-sort select {
+  background: var(--surface-input);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 4px 8px;
+}
+
+/* Playlists */
+.playlists-view {
+  display: grid;
+  gap: 14px;
+}
+
+.playlists-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.playlists-head p {
+  flex: 1;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.playlists-head h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.playlists-head-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+
+.playlist-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-pill);
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+
+.playlist-btn.is-primary {
+  background: var(--accent-primary);
+  color: var(--text-on-accent);
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.playlist-btn.is-danger {
+  color: #ff9c94;
+}
+
+.playlist-btn:disabled {
+  opacity: 0.45;
+}
+
+.playlist-tile {
+  width: 86px;
+  height: 86px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  color: var(--accent-primary);
+  background: linear-gradient(135deg, var(--surface-card-active), var(--surface-card));
+  border: 1px solid var(--border-subtle);
+}
+
+.playlist-rows {
+  display: grid;
+  gap: 8px;
+}
+
+.playlist-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.playlist-row > .track-card-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.playlist-order {
+  display: grid;
+  gap: 2px;
+}
+
+.playlist-order button {
+  width: 24px;
+  height: 20px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 0;
+  font-size: 0.72rem;
+}
+
+.playlist-order button:disabled {
+  opacity: 0.3;
+}

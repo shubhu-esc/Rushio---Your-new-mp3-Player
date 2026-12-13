@@ -1,4 +1,4 @@
-export type NavSection = 'home' | 'songs' | 'albums' | 'artists';
+export type NavSection = 'home' | 'songs' | 'albums' | 'artists' | 'playlists';
 
 export interface MockTrack {
   id: string;
@@ -11,7 +11,7 @@ export interface MockTrack {
   durationLabel: string;
   trackNumber: number;
   codecTag: string;
-  artworkVariant: 'blaze' | 'koi-wave' | 'amber-grid' | 'moss-rings' | 'crimson-prism' | 'slate-horizon';
+  artworkVariant: 'fallback' | 'blaze' | 'koi-wave' | 'amber-grid' | 'moss-rings' | 'crimson-prism' | 'slate-horizon';
   accentHex: string;
 }
 

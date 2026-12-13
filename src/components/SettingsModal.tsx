@@ -466,6 +466,19 @@ export function SettingsModal({
           </section>
 
           <section className="settings-group">
+            <h3>Keyboard Shortcuts</h3>
+            <p className="settings-hint">Shortcuts are ignored while you type in a text field. Windows media keys (play/pause, next, previous) also work.</p>
+            <dl className="settings-shortcuts">
+              <dt>Space</dt><dd>Play / pause</dd>
+              <dt>← / →</dt><dd>Seek back / forward 5 seconds</dd>
+              <dt>Ctrl + ← / →</dt><dd>Previous / next track</dd>
+              <dt>Ctrl + ↑ / ↓</dt><dd>Volume up / down 5%</dd>
+              <dt>Ctrl + F or /</dt><dd>Focus search</dd>
+              <dt>Esc</dt><dd>Close menus and Now Playing</dd>
+            </dl>
+          </section>
+
+          <section className="settings-group">
             <h3>Library Migration (Browser → Desktop)</h3>
             {!isElectron ? (
               <>

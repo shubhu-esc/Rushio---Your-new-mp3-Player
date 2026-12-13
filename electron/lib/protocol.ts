@@ -2,7 +2,7 @@ import { protocol } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import { getTrackPaths, getWallpaperRow } from './db';
+import { getAlbumArtPath, getTrackPaths, getWallpaperRow } from './db';
 
 /**
  * App-controlled local media protocol. The renderer never sees file:// URLs and
@@ -12,6 +12,7 @@ import { getTrackPaths, getWallpaperRow } from './db';
  *   valor://media/<trackId>   audio file of a library track (supports Range)
  *   valor://cover/<trackId>   cached cover art of a track
  *   valor://wallpaper/<ver>   the active wallpaper (supports Range for video)
+ *   valor://album-art/<key>   a user-chosen album artwork override
  */
 
 const MIME: Record<string, string> = {
@@ -34,6 +35,7 @@ function resolve(url: URL): string | null {
   if (url.hostname === 'media') return getTrackPaths(id)?.filePath ?? null;
   if (url.hostname === 'cover') return getTrackPaths(id)?.coverPath ?? null;
   if (url.hostname === 'wallpaper') return getWallpaperRow()?.filePath ?? null;
+  if (url.hostname === 'album-art') return getAlbumArtPath(id);
   return null;
 }
 

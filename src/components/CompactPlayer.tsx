@@ -8,7 +8,10 @@ import {
   PlayIcon,
   PrevIcon,
   QueueIcon,
+  RepeatIcon,
+  ShuffleIcon,
 } from './Icons';
+import { CoverArt } from './CoverArt';
 import { VinylDisc } from './VinylDisc';
 import './CompactPlayer.css';
 
@@ -38,6 +41,11 @@ interface CompactPlayerProps {
   onPrev: () => void;
   onNext: () => void;
   onJumpToSongs: () => void;
+  onOpenNowPlaying: () => void;
+  shuffle: boolean;
+  repeat: 'off' | 'all' | 'one';
+  onToggleShuffle: () => void;
+  onCycleRepeat: () => void;
   onLocate?: () => void;
 }
 
@@ -53,6 +61,11 @@ export function CompactPlayer({
   onPrev,
   onNext,
   onJumpToSongs,
+  onOpenNowPlaying,
+  shuffle,
+  repeat,
+  onToggleShuffle,
+  onCycleRepeat,
   onLocate,
 }: CompactPlayerProps) {
   const [collapsed, setCollapsed] = useState(false);
@@ -105,6 +118,9 @@ export function CompactPlayer({
               }`}
               onError={() => setFailedCoverUrl(coverUrl)}
             />
+          ) : isRealTrack || isUnavailable ? (
+            // Real music without artwork gets the neutral placeholder, never the Valor vinyl.
+            <CoverArt variant="fallback" size={96} round alt={activeTrack.albumTitle} className="compact-player-cover-img" />
           ) : (
             <div className="compact-player-disc-inner">
               <VinylDisc
@@ -193,6 +209,16 @@ export function CompactPlayer({
             <div className="compact-player-controls">
               <button
                 type="button"
+                className={`compact-ctrl-btn compact-mode-btn${shuffle ? ' is-on' : ''}`}
+                onClick={onToggleShuffle}
+                aria-pressed={shuffle}
+                aria-label="Shuffle"
+                title={shuffle ? 'Shuffle on' : 'Shuffle off'}
+              >
+                <ShuffleIcon size={12} />
+              </button>
+              <button
+                type="button"
                 className={`compact-ctrl-btn${isUnavailable ? ' disabled' : ''}`}
                 disabled={isUnavailable}
                 onClick={isUnavailable ? undefined : onPrev}
@@ -258,10 +284,20 @@ export function CompactPlayer({
 
               <button
                 type="button"
+                className={`compact-ctrl-btn compact-mode-btn${repeat !== 'off' ? ' is-on' : ''}`}
+                onClick={onCycleRepeat}
+                aria-label={repeat === 'off' ? 'Repeat off' : repeat === 'all' ? 'Repeat all' : 'Repeat one'}
+                title={repeat === 'off' ? 'Repeat off' : repeat === 'all' ? 'Repeat all' : 'Repeat one'}
+              >
+                <RepeatIcon size={12} one={repeat === 'one'} />
+              </button>
+
+              <button
+                type="button"
                 className="compact-ctrl-btn compact-queue-btn"
-                onClick={onJumpToSongs}
-                aria-label="View song list"
-                title="View song list"
+                onClick={onOpenNowPlaying}
+                aria-label="Open Now Playing and queue"
+                title="Now Playing & queue"
               >
                 <QueueIcon size={14} />
               </button>

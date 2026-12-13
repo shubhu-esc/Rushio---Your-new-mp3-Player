@@ -23,9 +23,10 @@ The `.exe` is **unsigned**, because no code-signing certificate is available. Th
 
 | Data | Location |
 | --- | --- |
-| Database (tracks, settings, wallpaper choice, listening history) | `%APPDATA%\Valor\data\valor.db` (SQLite) |
+| Database (tracks, favorites, playlists, queue and last position, settings, wallpaper choice, listening history) | `%APPDATA%\Valor\data\valor.db` (SQLite) |
 | Database backups made before schema upgrades | `%APPDATA%\Valor\data\valor.db.bak-v<N>` |
 | Cover-art cache (safe to delete; rebuilt from the music files at next start) | `%APPDATA%\Valor\data\covers\` |
+| Album artwork you chose yourself (copies of your images) | `%APPDATA%\Valor\data\artwork\` |
 | Chromium/Electron internals | `%APPDATA%\Valor\` (other subfolders) |
 | **Managed media folder** (default) | `%USERPROFILE%\Music\Valor\` |
 | ├ imported music | `…\Valor\Music\` (folder imports keep their sub-folders; migrated tracks go in `Music\From Browser\`) |
@@ -57,6 +58,38 @@ Full audio, video and wallpaper files are never stored in the database or in Ind
 * **Restore Default** brings back the koi pond. Your copied wallpaper stays in the folder.
 * If the wallpaper copy goes missing or cannot be decoded, Valor shows the default pond and explains why.
 
+## Playing music
+
+* **Queue.** Playing a song queues the list you started it from (as currently filtered and sorted). Use **⋯ → Play next** or **⋯ → Add to queue** on any song. The **Now Playing** view (queue button in the player dock, or click the current-track bar) shows large artwork and the full queue, where you can jump to, reorder, remove or clear songs.
+* **Shuffle and repeat.** Shuffle randomises the rest of the queue and restores the original order when switched off. Repeat cycles *off → all → one*. Active modes are highlighted in the mint accent; repeat-one shows a 1.
+* **Previous** restarts the song if more than 3 seconds have played; otherwise it goes to the previous song.
+* **Restore.** The queue, current song, position, shuffle and repeat are saved (also when the window closes) and restored on the next start, paused, so nothing plays unexpectedly.
+* **Sleep timer** (Now Playing): 15/30/45/60 minutes, or *end of this track*.
+* **Windows media keys and the Windows media flyout** (System Media Transport Controls) show the title, artist, album and artwork, and support play/pause, next and previous. This was checked on Windows 11 by reading the session through the Windows media API.
+
+### Keyboard shortcuts
+
+Ignored while you type in a text field. Space is also left alone when a button has focus, so it presses that button as usual.
+
+| Key | Action |
+| --- | --- |
+| Space | Play / pause |
+| ← / → | Seek back / forward 5 s |
+| Ctrl + ← / → | Previous / next song |
+| Ctrl + ↑ / ↓ | Volume up / down 5 % |
+| Ctrl + F or / | Focus search |
+| Esc | Close menus and Now Playing |
+
+## Library tools
+
+* **Favorites.** Use the heart on a song row or in Now Playing, then filter with **Favorites**.
+* **Recently added / Recently played.** These are filters in Songs (newest 50). *Recently played* counts only real listening, the same as the dashboard.
+* **Sort.** Library order, title, artist, album, duration or date added. Albums and Artists open a filtered song list. Search matches title, artist, album and file name.
+* **Playlists** (Playlists tab): create, rename, delete, play, reorder (↑/↓) and remove songs. Add songs with **⋯ → Add to playlist**. A playlist stores only song references, so deleting one never deletes music, and removing a song from the library also removes it from playlists.
+* **Album artwork.** Each album shows one cover everywhere: rows, album cards, the player dock and Now Playing. Valor uses the art embedded in the album's first-imported track that has art, so tracks without their own art still match their album. **⋯ → Change album artwork…** lets you pick your own image. It is copied into Valor's data folder and never written into your music files. **Reset album artwork** goes back to the embedded art. Music with no art at all gets a neutral *no artwork* tile, never the Valor logo.
+* **Missing files.** A row whose file was moved or deleted is marked, and offers **Locate** (also in **⋯ → Locate file…**), which copies the file you pick back into the media folder. Re-importing works too.
+* **Remove from library…** asks whether to keep Valor's copy or move it to the Recycle Bin. Your original file is never touched.
+
 ## Listening dashboard (Home)
 
 Valor counts only the seconds of audio that actually played. It reads the audio element's position while it plays and ignores pauses, seek jumps and demo tracks. Pressing play without audio adds nothing.
@@ -72,7 +105,7 @@ The browser version stored imported songs as blobs in IndexedDB, which has no or
 
 1. In the **browser version** (`npm run dev` in Chrome or Edge, at the same address you used before), open **Settings → Export Browser Library…** and pick a folder. Valor writes a `valor-export-<date>` folder there. It contains `audio\`, `covers\`, `wallpaper\` and `valor-export.json`. The manifest is written last, so an interrupted export is never mistaken for a complete one. IndexedDB is only read.
 2. In the **desktop app**, open **Settings → Import Browser Export…**, choose that folder, and confirm or change the destination media folder. Progress is shown and the migration can be cancelled. Tracks Valor already has are skipped.
-3. The result says *complete* only if every track was imported or was already present. A cancelled or partly failed run is reported as **not complete**. Running it again is safe and finishes the rest.
+3. The result says *complete* only if every track was imported or was already present. Favorites and playlists did not exist in the browser version, so there is nothing of theirs to migrate. The queue starts empty. A cancelled or partly failed run is reported as **not complete**. Running it again is safe and finishes the rest.
 
 Your browser data is never deleted. It stays in the browser until you clear it yourself, after you have checked the desktop library.
 
@@ -84,7 +117,8 @@ If export isn't possible (Firefox and Safari cannot write folders), use a curren
 * The preload script exposes a small, typed `window.valorAPI` (see `electron/lib/valor-api-types.ts`). It gives no access to `ipcRenderer`, `fs` or Node.js.
 * The renderer never sends a file path to the main process. Every file and folder is chosen in a native dialog opened by the main process. IPC requests are checked for sender origin, argument type and value range, and preferences are validated field by field.
 * Media is served through the custom `valor://` protocol, which carries a track ID rather than a path. The main process looks the ID up in the database and serves the file with HTTP range support, so seeking works.
-* Only one copy of Valor can run at a time, so two processes never write the database at once. Each database write goes to a temporary file that is then renamed into place.
+* Only one copy of Valor can run at a time, so two processes never write the database at once. Each database write goes to a temporary file that is then renamed into place. Writes are batched (about 0.3 s) and flushed when Valor quits.
+* Album-artwork images you choose are checked by file signature (JPG, PNG, WebP or GIF, at most 25 MB) before they are copied.
 
 ## Project layout
 
@@ -97,6 +131,8 @@ electron/lib/migration.ts   browser-export migration, wallpaper install
 electron/lib/protocol.ts    valor:// media protocol
 electron/lib/metadataParser.ts  Node port of src/audio/metadataParser.ts
 electron/test/core.test.js  self-checks (npm test)
+src/player/queue.ts         queue, shuffle and repeat logic (tested by src/player/queue.test.ts)
+src/components/NowPlaying.tsx  Now Playing view, queue editor, sleep timer, name dialog
 scripts/dev-desktop.mjs     dev runner (Vite and Electron)
 src/                        React UI (shared by browser and desktop builds)
 src/storage/storageService.ts  the only place the UI touches storage
@@ -108,4 +144,7 @@ src/storage/storageService.ts  the only place the UI touches storage
 * The portable `.exe` unpacks about 390 MB to `%TEMP%` on each start, so the first launch takes a few seconds.
 * sql.js keeps the database in memory and rewrites the whole file on each change. This is fine for personal libraries of tens of thousands of tracks.
 * Changing the media folder does not move files that were already imported.
+* Database writes are batched. If Windows kills Valor within about 0.3 s of a change, that change can be lost. Imported files stay in the media folder and can be re-imported, and duplicates are skipped.
+* Favorites, playlists and Recently played exist only in the desktop app, not in the legacy browser build.
+* Valor does not send the playback position to Windows, so the media flyout has no seek bar.
 * Some formats, such as `.mov` video and certain AAC variants, depend on what Chromium can decode. Files that cannot be played show a clear error.

@@ -1,8 +1,11 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent, type IpcMainEvent } from 'electron';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  albumExists, clearAlbumArt, getAlbumArtFile, createPlaylist, deletePlaylist, flushDb, getPlayerState, getPlaylists,
+  renamePlaylist, sanitizePlayerState, setAlbumArt, setFavorite, setPlayerState, setPlaylistTracks,
   clearWallpaperRow, deleteTrack, getDbPath, getListeningStats, getPreferences, getSetting,
   getTrackPaths, getTracks, getWallpaperRow, initDb, recordSegment, replaceTrackFile,
   sanitizePreferences, setPreferences, setSetting, updateTrackDuration,
@@ -98,6 +101,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => flushDb());
 
 /* ------------------------------------------------------------------ IPC */
 
@@ -308,6 +312,102 @@ async function regenerateMissingCovers(): Promise<void> {
     }
   }
 }
+
+handle('library:setFavorite', (trackId, favorite) => {
+  setFavorite(str(trackId), favorite === true);
+});
+
+/* ---------------------------------------------------------------- artwork */
+
+const artOverrideDir = path.join(dataDir, 'artwork'); // user-chosen album art (copies)
+
+function imageKind(head: Buffer): string | null {
+  if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return '.jpg';
+  if (head.subarray(0, 4).toString('latin1') === '\x89PNG') return '.png';
+  if (head.subarray(0, 4).toString('latin1') === 'RIFF' && head.subarray(8, 12).toString('latin1') === 'WEBP') return '.webp';
+  if (head.subarray(0, 4).toString('latin1') === 'GIF8') return '.gif';
+  return null;
+}
+
+handle('art:choose', async (key) => {
+  const albumKeyArg = str(key);
+  if (!albumExists(albumKeyArg)) throw new Error('Album not found.');
+  const res = await dialog.showOpenDialog(mainWindow!, {
+    title: 'Choose album artwork',
+    properties: ['openFile'],
+    filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif'] }],
+  });
+  const source = res.filePaths[0];
+  if (res.canceled || !source) return false;
+  const stat = await fs.promises.stat(source);
+  if (!stat.isFile() || stat.size === 0 || stat.size > 25 * 1024 * 1024) throw new Error('Choose an image file under 25 MB.');
+  const head = Buffer.alloc(12);
+  const fd = await fs.promises.open(source, 'r');
+  await fd.read(head, 0, 12, 0).finally(() => fd.close());
+  const extension = imageKind(head);
+  if (!extension) throw new Error('That file is not a JPG, PNG, WebP or GIF image.');
+  await fs.promises.mkdir(artOverrideDir, { recursive: true });
+  // A copy in Valor's data folder; the chosen image and the music files are never modified.
+  const dest = path.join(artOverrideDir, `${crypto.randomUUID()}${extension}`);
+  await fs.promises.copyFile(source, dest);
+  const previous = setAlbumArt(albumKeyArg, dest);
+  if (previous && isInside(artOverrideDir, previous)) await fs.promises.unlink(previous).catch(() => {});
+  return true;
+});
+
+// Windows media controls cannot load valor:// images, so the current cover is sent as a data URL.
+handle('art:dataUrl', async (trackId) => {
+  const file = getAlbumArtFile(str(trackId));
+  if (!file) return null;
+  const stat = await fs.promises.stat(file).catch(() => null);
+  if (!stat?.isFile() || stat.size > 4 * 1024 * 1024) return null;
+  const data = await fs.promises.readFile(file);
+  const kind = imageKind(data);
+  if (!kind) return null;
+  const mime = kind === '.jpg' ? 'image/jpeg' : `image/${kind.slice(1)}`;
+  return `data:${mime};base64,${data.toString('base64')}`;
+});
+
+handle('art:reset', async (key) => {
+  const previous = clearAlbumArt(str(key));
+  if (previous && isInside(artOverrideDir, previous)) await fs.promises.unlink(previous).catch(() => {});
+});
+
+/* -------------------------------------------------------------- playlists */
+
+const playlistName = (v: unknown): string => {
+  const name = typeof v === 'string' ? v.trim() : '';
+  if (!name || name.length > 120) throw new Error('Playlist names must be 1-120 characters.');
+  return name;
+};
+
+handle('playlists:list', () => getPlaylists());
+handle('playlists:create', (name) => createPlaylist(playlistName(name)));
+handle('playlists:rename', (id, name) => {
+  renamePlaylist(str(id), playlistName(name));
+});
+handle('playlists:delete', (id) => {
+  deletePlaylist(str(id));
+});
+handle('playlists:setTracks', (id, trackIds) => {
+  if (!Array.isArray(trackIds) || trackIds.length > 10000) throw new Error('Invalid track list.');
+  setPlaylistTracks(str(id), trackIds.filter((t): t is string => typeof t === 'string'));
+});
+
+/* ----------------------------------------------------------- player state */
+
+handle('player:getState', () => getPlayerState());
+handle('player:saveState', (state) => setPlayerState(sanitizePlayerState(state)));
+ipcMain.on('player:saveStateSync', (event, state) => {
+  try {
+    if (!trusted(event)) throw new Error('Untrusted sender');
+    setPlayerState(sanitizePlayerState(state));
+    flushDb();
+  } catch {
+    // best effort while closing
+  }
+  event.returnValue = true;
+});
 
 /* ------------------------------------------------------- settings/wallpaper */
 

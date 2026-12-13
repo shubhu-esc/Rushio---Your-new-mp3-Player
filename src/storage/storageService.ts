@@ -12,6 +12,8 @@ import type {
   ListeningSegment,
   ListeningStats,
   MigrationResult,
+  PlayerState,
+  Playlist,
   Preferences,
   ProgressEvent,
   RemoveTrackResult,
@@ -38,7 +40,7 @@ function desktop(): ValorAPI {
   return api;
 }
 
-export type { AppInfo, ImportResult, ListeningStats, MigrationResult, Preferences, ProgressEvent, RemoveTrackResult, TrackRow, WallpaperInfo };
+export type { AppInfo, ImportResult, ListeningStats, MigrationResult, PlayerState, Playlist, Preferences, ProgressEvent, RemoveTrackResult, TrackRow, WallpaperInfo };
 
 export function nextRequestId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -60,6 +62,40 @@ export const updateTrackDuration = (id: string, sec: number) => desktop().update
 export const getDesktopWallpaper = () => desktop().getWallpaper();
 export const chooseDesktopWallpaper = () => desktop().chooseWallpaper();
 export const cancelOperation = (requestId: string) => desktop().cancelOperation(requestId);
+export const setTrackFavorite = (id: string, favorite: boolean) => desktop().setFavorite(id, favorite);
+export const chooseAlbumArt = (albumKey: string) => desktop().chooseAlbumArt(albumKey);
+export const resetAlbumArt = (albumKey: string) => desktop().resetAlbumArt(albumKey);
+export const getArtworkDataUrl = (trackId: string) => desktop().getArtworkDataUrl(trackId);
+export const getPlaylists = () => desktop().getPlaylists();
+export const createPlaylist = (name: string) => desktop().createPlaylist(name);
+export const renamePlaylist = (id: string, name: string) => desktop().renamePlaylist(id, name);
+export const deletePlaylist = (id: string) => desktop().deletePlaylist(id);
+export const setPlaylistTracks = (id: string, trackIds: string[]) => desktop().setPlaylistTracks(id, trackIds);
+
+const PLAYER_KEY = 'valor:player:v1';
+
+/** Queue and position. Desktop: SQLite. Browser: localStorage. */
+export async function getPlayerState(): Promise<PlayerState | null> {
+  if (api) return api.getPlayerState();
+  try {
+    return JSON.parse(window.localStorage.getItem(PLAYER_KEY) ?? 'null') as PlayerState | null;
+  } catch {
+    return null;
+  }
+}
+
+export function savePlayerState(state: PlayerState, sync = false): void {
+  if (api) {
+    if (sync) api.savePlayerStateSync(state);
+    else void api.savePlayerState(state).catch(() => {});
+    return;
+  }
+  try {
+    window.localStorage.setItem(PLAYER_KEY, JSON.stringify(state));
+  } catch {
+    // storage full or unavailable; restoring the queue is best effort
+  }
+}
 
 /** Runs a desktop operation that opens its own dialog and reports progress. */
 async function withProgress<T>(requestId: string, onProgress: (p: ProgressEvent) => void, run: () => Promise<T>): Promise<T> {

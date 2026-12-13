@@ -390,3 +390,21 @@
   font-family: var(--font-mono);
   font-size: 11px;
 }
+
+.settings-shortcuts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 14px;
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.settings-shortcuts dt {
+  font-family: var(--font-mono);
+  color: var(--accent-primary);
+}
+
+.settings-shortcuts dd {
+  margin: 0;
+  color: var(--text-secondary);
+}

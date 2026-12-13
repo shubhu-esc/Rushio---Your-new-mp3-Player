@@ -311,3 +311,18 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+.compact-player-controls {
+  gap: 6px;
+}
+
+/* Six buttons now share the row; the queue button flows instead of overlapping repeat. */
+.compact-queue-btn {
+  position: static;
+}
+
+.compact-mode-btn.is-on {
+  color: var(--text-on-accent);
+  background: var(--accent-primary);
+  box-shadow: 0 0 0 2px var(--accent-glow);
+}

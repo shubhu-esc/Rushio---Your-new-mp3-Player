@@ -5,6 +5,8 @@ import initSqlJs from 'sql.js';
 import type {
   ListeningSegment,
   ListeningStats,
+  PlayerState,
+  Playlist,
   Preferences,
   TrackRow,
 } from './valor-api-types';
@@ -24,7 +26,7 @@ import type {
  * migrating an existing database a backup copy (valor.db.bak-v<old>) is made.
  */
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 type SqlStatic = Awaited<ReturnType<typeof initSqlJs>>;
 type Database = InstanceType<SqlStatic['Database']>;
@@ -34,7 +36,7 @@ let db: Database | null = null;
 let dbPath = '';
 
 const DEFAULT_PREFS: Preferences = {
-  themeId: 'koi-amber',
+  themeId: 'deep-moss',
   contrastMode: 'standard',
   stillOverride: null,
   wallpaperDimming: 50,
@@ -91,9 +93,21 @@ const MIGRATIONS: Record<number, string> = {
     ALTER TABLE tracks ADD COLUMN is_managed INTEGER NOT NULL DEFAULT 0;
     CREATE INDEX idx_tracks_hash ON tracks(content_hash);
   `,
+  4: `
+    ALTER TABLE tracks ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE album_art (album_key TEXT PRIMARY KEY, cover_path TEXT NOT NULL, updated_at INTEGER NOT NULL);
+    CREATE TABLE playlists (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+    CREATE TABLE playlist_tracks (
+      playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+      track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL
+    );
+    CREATE INDEX idx_playlist_tracks ON playlist_tracks(playlist_id, position);
+  `,
 };
 
 export async function initDb(dataDir: string): Promise<void> {
+  flushDb();
   dbPath = path.join(dataDir, 'valor.db');
   fs.mkdirSync(dataDir, { recursive: true });
   const SQL = await initSqlJs({
@@ -142,10 +156,21 @@ export function getDbPath(): string {
   return dbPath;
 }
 
-function persist(): void {
+let persistTimer: NodeJS.Timeout | null = null;
+
+/** Writes the database to disk now (temp file + rename, so it is never half-written). */
+export function flushDb(): void {
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = null;
+  if (!db || !dbPath) return;
   const tmp = `${dbPath}.tmp`;
-  fs.writeFileSync(tmp, Buffer.from(getDb().export()));
+  fs.writeFileSync(tmp, Buffer.from(db.export()));
   fs.renameSync(tmp, dbPath);
+}
+
+// Batches writes (a large import changes the database once per file); main.ts flushes on quit.
+function persist(): void {
+  if (!persistTimer) persistTimer = setTimeout(flushDb, 300);
 }
 
 function rows<T>(sql: string, params: SqlValue[] = []): T[] {
@@ -185,28 +210,163 @@ interface TrackDbRow {
   added_at: number;
   cover_path: string | null;
   is_managed: number;
+  is_favorite: number;
 }
 
+/** Same key the UI uses to group albums: album + artist, case-insensitive. */
+export function albumKey(album: string, artist: string): string {
+  return `album:${album.trim().toLowerCase()}::${artist.trim().toLowerCase()}`;
+}
+
+/**
+ * Album-level artwork, so every track of an album shows the same cover:
+ * 1. the user's override for the album, else
+ * 2. the embedded art of the album's earliest-imported track that has art, else
+ * 3. none (the UI shows a neutral fallback, never the Valor logo).
+ */
 export function getTracks(): TrackRow[] {
-  return rows<TrackDbRow>(
+  const raw = rows<TrackDbRow>(
     `SELECT id, file_path, file_name, title, artist, album, duration_sec, mime_type,
-            file_size, added_at, cover_path, is_managed
+            file_size, added_at, cover_path, is_managed, is_favorite
      FROM tracks ORDER BY added_at ASC, rowid ASC`,
-  ).map((r) => ({
-    id: r.id,
-    filePath: r.file_path,
-    fileName: r.file_name,
-    title: r.title,
-    artist: r.artist,
-    album: r.album,
-    durationSec: Number(r.duration_sec) || 0,
-    mimeType: r.mime_type,
-    fileSize: Number(r.file_size) || 0,
-    addedAt: Number(r.added_at) || 0,
-    hasCover: Boolean(r.cover_path),
-    isManaged: r.is_managed === 1,
-    isAvailable: fs.existsSync(r.file_path),
+  );
+  const overrides = new Map(
+    rows<{ album_key: string; updated_at: number }>('SELECT album_key, updated_at FROM album_art').map((r) => [r.album_key, r.updated_at]),
+  );
+  const lastPlayed = new Map(
+    rows<{ track_id: string; last: string }>(
+      'SELECT track_id, MAX(ended_at) AS last FROM listening_segments WHERE duration_sec > 0 GROUP BY track_id',
+    ).map((r) => [r.track_id, Date.parse(r.last) || 0]),
+  );
+  const albumCover = new Map<string, string>(); // albumKey -> track id whose embedded art represents the album
+  const hasArt = new Map<string, boolean>();
+  for (const r of raw) {
+    const ok = Boolean(r.cover_path) && fs.existsSync(r.cover_path as string);
+    hasArt.set(r.id, ok);
+    const key = albumKey(r.album, r.artist);
+    if (ok && !albumCover.has(key)) albumCover.set(key, r.id);
+  }
+  return raw.map((r) => {
+    const key = albumKey(r.album, r.artist);
+    const override = overrides.get(key);
+    const coverTrack = albumCover.get(key);
+    return {
+      id: r.id,
+      filePath: r.file_path,
+      fileName: r.file_name,
+      title: r.title,
+      artist: r.artist,
+      album: r.album,
+      albumKey: key,
+      durationSec: Number(r.duration_sec) || 0,
+      mimeType: r.mime_type,
+      fileSize: Number(r.file_size) || 0,
+      addedAt: Number(r.added_at) || 0,
+      lastPlayedAt: lastPlayed.get(r.id) ?? null,
+      hasCover: hasArt.get(r.id) ?? false,
+      artUrl: override
+        ? `valor://album-art/${encodeURIComponent(key)}?v=${override}`
+        : coverTrack
+          ? `valor://cover/${encodeURIComponent(coverTrack)}`
+          : null,
+      artSource: override ? 'override' : coverTrack ? 'embedded' : 'none',
+      isFavorite: r.is_favorite === 1,
+      isManaged: r.is_managed === 1,
+      isAvailable: fs.existsSync(r.file_path),
+    };
+  });
+}
+
+export function setFavorite(id: string, favorite: boolean): boolean {
+  const changed = exec('UPDATE tracks SET is_favorite = ? WHERE id = ?', [favorite ? 1 : 0, id]);
+  persist();
+  return changed > 0;
+}
+
+export function albumExists(key: string): boolean {
+  return getTracks().some((t) => t.albumKey === key);
+}
+
+export function getAlbumArtPath(key: string): string | null {
+  return one<{ cover_path: string }>('SELECT cover_path FROM album_art WHERE album_key = ?', [key])?.cover_path ?? null;
+}
+
+/** Returns the previous override file (if any) so the caller can delete it. */
+export function setAlbumArt(key: string, coverPath: string): string | null {
+  const previous = getAlbumArtPath(key);
+  exec(
+    `INSERT INTO album_art (album_key, cover_path, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(album_key) DO UPDATE SET cover_path = excluded.cover_path, updated_at = excluded.updated_at`,
+    [key, coverPath, Date.now()],
+  );
+  persist();
+  return previous;
+}
+
+export function clearAlbumArt(key: string): string | null {
+  const previous = getAlbumArtPath(key);
+  exec('DELETE FROM album_art WHERE album_key = ?', [key]);
+  persist();
+  return previous;
+}
+
+/* ------------------------------------------------------------- playlists */
+
+export function getPlaylists(): Playlist[] {
+  const items = rows<{ playlist_id: string; track_id: string }>(
+    'SELECT playlist_id, track_id FROM playlist_tracks ORDER BY playlist_id, position',
+  );
+  return rows<{ id: string; name: string; created_at: number; updated_at: number }>(
+    'SELECT id, name, created_at, updated_at FROM playlists ORDER BY created_at ASC',
+  ).map((p) => ({
+    id: p.id,
+    name: p.name,
+    createdAt: Number(p.created_at),
+    updatedAt: Number(p.updated_at),
+    trackIds: items.filter((i) => i.playlist_id === p.id).map((i) => i.track_id),
   }));
+}
+
+export function createPlaylist(name: string): string {
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  exec('INSERT INTO playlists (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)', [id, name, now, now]);
+  persist();
+  return id;
+}
+
+export function renamePlaylist(id: string, name: string): boolean {
+  const changed = exec('UPDATE playlists SET name = ?, updated_at = ? WHERE id = ?', [name, Date.now(), id]);
+  persist();
+  return changed > 0;
+}
+
+/** Deletes only the playlist and its entries; tracks and files are untouched. */
+export function deletePlaylist(id: string): boolean {
+  const changed = exec('DELETE FROM playlists WHERE id = ?', [id]);
+  persist();
+  return changed > 0;
+}
+
+/** Replaces a playlist's ordered contents (used for add, remove and reorder). Unknown track ids are dropped. */
+export function setPlaylistTracks(id: string, trackIds: string[]): boolean {
+  if (!one('SELECT 1 AS x FROM playlists WHERE id = ?', [id])) return false;
+  const known = new Set(rows<{ id: string }>('SELECT id FROM tracks').map((r) => r.id));
+  const database = getDb();
+  database.run('BEGIN;');
+  try {
+    database.run('DELETE FROM playlist_tracks WHERE playlist_id = ?', [id]);
+    trackIds.filter((t) => known.has(t)).forEach((t, i) => {
+      database.run('INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (?, ?, ?)', [id, t, i]);
+    });
+    database.run('UPDATE playlists SET updated_at = ? WHERE id = ?', [Date.now(), id]);
+    database.run('COMMIT;');
+  } catch (err) {
+    database.run('ROLLBACK;');
+    throw err;
+  }
+  persist();
+  return true;
 }
 
 export function getTrackPaths(id: string): { filePath: string; coverPath: string | null; isManaged: boolean } | undefined {
@@ -439,4 +599,47 @@ export function getListeningStats(): ListeningStats {
     rows('SELECT track_id, track_title, track_artist, track_album, started_at, duration_sec FROM listening_segments'),
     new Date(),
   );
+}
+
+/* ----------------------------------------------------------- player state */
+
+export function getPlayerState(): PlayerState | null {
+  const raw = getSetting('playerState');
+  if (!raw) return null;
+  try {
+    return sanitizePlayerState(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+export function setPlayerState(state: PlayerState): void {
+  setSetting('playerState', JSON.stringify(state));
+}
+
+/** Validates player state coming from the renderer. */
+export function sanitizePlayerState(input: unknown): PlayerState {
+  const s = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  const ids = (v: unknown) =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 100).slice(0, 5000) : [];
+  const items = ids(s.items);
+  const index = Number.isInteger(s.index) ? Math.min(Math.max(Number(s.index), -1), items.length - 1) : -1;
+  const pos = Number(s.positionSec);
+  return {
+    items,
+    index,
+    original: Array.isArray(s.original) ? ids(s.original) : null,
+    shuffle: s.shuffle === true,
+    repeat: s.repeat === 'all' || s.repeat === 'one' ? s.repeat : 'off',
+    positionSec: Number.isFinite(pos) && pos > 0 && pos < 86400 ? pos : 0,
+  };
+}
+
+/** File behind a track's album-level artwork (override or the album's embedded cover). */
+export function getAlbumArtFile(trackId: string): string | null {
+  const t = getTracks().find((x) => x.id === trackId);
+  if (!t?.artUrl) return null;
+  if (t.artSource === 'override') return getAlbumArtPath(t.albumKey);
+  const coverTrackId = decodeURIComponent(t.artUrl.slice('valor://cover/'.length));
+  return getTrackPaths(coverTrackId)?.coverPath ?? null;
 }

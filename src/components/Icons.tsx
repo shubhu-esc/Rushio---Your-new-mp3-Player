@@ -161,3 +161,81 @@ export function TrashIcon({ size = 14, className }: IconProps) {
     </svg>
   );
 }
+
+const svgProps = (size: number, className?: string) => ({
+  width: size,
+  height: size,
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 2,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+  className,
+  'aria-hidden': true,
+});
+
+export function HeartIcon({ size = 14, className, filled = false }: IconProps & { filled?: boolean }) {
+  return (
+    <svg {...svgProps(size, className)} fill={filled ? 'currentColor' : 'none'}>
+      <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21.2l8.8-8.8a5.5 5.5 0 0 0 0-7.8z" />
+    </svg>
+  );
+}
+
+export function ShuffleIcon({ size = 14, className }: IconProps) {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M16 3h5v5" /><path d="M4 20 21 3" /><path d="M21 16v5h-5" /><path d="m15 15 6 6" /><path d="m4 4 5 5" />
+    </svg>
+  );
+}
+
+export function RepeatIcon({ size = 14, className, one = false }: IconProps & { one?: boolean }) {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="m17 2 4 4-4 4" /><path d="M3 11v-1a4 4 0 0 1 4-4h14" /><path d="m7 22-4-4 4-4" /><path d="M21 13v1a4 4 0 0 1-4 4H3" />
+      {one && <path d="M11 10h1v4" strokeWidth={2.2} />}
+    </svg>
+  );
+}
+
+export function MoreIcon({ size = 14, className }: IconProps) {
+  return (
+    <svg {...svgProps(size, className)}>
+      <circle cx="5" cy="12" r="1.2" /><circle cx="12" cy="12" r="1.2" /><circle cx="19" cy="12" r="1.2" />
+    </svg>
+  );
+}
+
+export function PlusIcon({ size = 14, className }: IconProps) {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M12 5v14" /><path d="M5 12h14" />
+    </svg>
+  );
+}
+
+export function PlaylistIcon({ size = 16, className }: IconProps) {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M3 6h12" /><path d="M3 12h12" /><path d="M3 18h7" /><path d="M18 17V7l4-1" /><circle cx="16" cy="17" r="2" />
+    </svg>
+  );
+}
+
+export function ArrowUpIcon({ size = 12, className }: IconProps) {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="m18 15-6-6-6 6" />
+    </svg>
+  );
+}
+
+export function ArrowDownIcon({ size = 12, className }: IconProps) {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}

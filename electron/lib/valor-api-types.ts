@@ -16,11 +16,20 @@ export interface TrackRow {
   title: string;
   artist: string;
   album: string;
+  /** Album grouping key (album + artist, case-insensitive). */
+  albumKey: string;
   durationSec: number;
   mimeType: string;
   fileSize: number;
   addedAt: number;
+  /** End of the latest real listening segment (ms), or null if never played. */
+  lastPlayedAt: number | null;
+  /** The file itself has embedded art. */
   hasCover: boolean;
+  /** Album-level artwork URL (override or embedded), null when the album has none. */
+  artUrl: string | null;
+  artSource: 'override' | 'embedded' | 'none';
+  isFavorite: boolean;
   /** True when the file is a copy Valor made inside its managed folder. */
   isManaged: boolean;
   isAvailable: boolean;
@@ -112,6 +121,27 @@ export interface RemoveTrackResult {
   error?: string;
 }
 
+export interface Playlist {
+  id: string;
+  name: string;
+  trackIds: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type RepeatMode = 'off' | 'all' | 'one';
+
+/** Queue and position, restored after a restart. */
+export interface PlayerState {
+  items: string[];
+  index: number;
+  /** Queue order before shuffle was turned on, restored when it is turned off. */
+  original: string[] | null;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  positionSec: number;
+}
+
 export interface ValorAPI {
   getAppInfo: () => Promise<AppInfo>;
   /** Opens a folder dialog; returns updated info, or null if cancelled. */
@@ -129,6 +159,23 @@ export interface ValorAPI {
   /** Opens a file dialog to replace a missing track's file. */
   relinkTrack: (id: string) => Promise<boolean>;
   updateDuration: (id: string, durationSec: number) => Promise<void>;
+  setFavorite: (id: string, favorite: boolean) => Promise<void>;
+  /** Opens an image dialog and sets it as the album's artwork. False when cancelled. Never touches music files. */
+  chooseAlbumArt: (albumKey: string) => Promise<boolean>;
+  resetAlbumArt: (albumKey: string) => Promise<void>;
+  /** Album artwork of a track as a data: URL (for Windows media controls), or null. */
+  getArtworkDataUrl: (trackId: string) => Promise<string | null>;
+
+  getPlaylists: () => Promise<Playlist[]>;
+  createPlaylist: (name: string) => Promise<string>;
+  renamePlaylist: (id: string, name: string) => Promise<void>;
+  deletePlaylist: (id: string) => Promise<void>;
+  setPlaylistTracks: (id: string, trackIds: string[]) => Promise<void>;
+
+  getPlayerState: () => Promise<PlayerState | null>;
+  savePlayerState: (state: PlayerState) => Promise<void>;
+  /** Synchronous variant used while the window is closing. */
+  savePlayerStateSync: (state: PlayerState) => void;
 
   getPreferences: () => Promise<Preferences>;
   savePreferences: (patch: Partial<Preferences>) => Promise<Preferences>;

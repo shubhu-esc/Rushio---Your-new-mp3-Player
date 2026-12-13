@@ -45,6 +45,36 @@ export function CoverArt({
     );
   }
 
+  if (variant === 'fallback') {
+    // Neutral placeholder for music without artwork: clearly not real cover art, and not the Valor logo.
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 100 100"
+        className={className}
+        style={{ borderRadius: round ? '50%' : 12, display: 'block', flexShrink: 0 }}
+        role="img"
+        aria-label={alt ? `${alt} (no artwork)` : 'No artwork'}
+      >
+        <defs>
+          <linearGradient id="valor-fallback-art" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stopColor="#2c3533" />
+            <stop offset="1" stopColor="#151a19" />
+          </linearGradient>
+        </defs>
+        <rect width="100" height="100" fill="url(#valor-fallback-art)" />
+        <rect x="6" y="6" width="88" height="88" rx="8" fill="none" stroke="#f7f4ec" strokeOpacity="0.14" strokeDasharray="4 4" />
+        <path d="M58 28 v34 a9 9 0 1 1 -6 -8.5 V34 l-16 4 v28 a9 9 0 1 1 -6 -8.5 V33 z" fill="#f7f4ec" opacity="0.42" />
+        {size >= 64 && (
+          <text x="50" y="90" textAnchor="middle" fontSize="8" letterSpacing="1.5" fill="#f7f4ec" opacity="0.45" fontFamily="Segoe UI, sans-serif">
+            NO ARTWORK
+          </text>
+        )}
+      </svg>
+    );
+  }
+
   if (variant === 'blaze') {
     return (
       <div

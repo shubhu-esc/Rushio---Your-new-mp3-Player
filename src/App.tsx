@@ -8,13 +8,16 @@ import {
   CloseIcon,
   DiscIcon,
   ExpandIcon,
+  HeartIcon,
   HomeIcon,
   KoiIcon,
+  MoreIcon,
   MusicNoteIcon,
   PlayIcon,
+  PlaylistIcon,
+  PlusIcon,
   SearchIcon,
   SettingsIcon,
-  TrashIcon,
 } from './components/Icons';
 import {
   KoiPondBackground,
@@ -26,6 +29,22 @@ import {
   type ThemeId,
 } from './components/SettingsModal';
 import { VinylDisc } from './components/VinylDisc';
+import { NameDialog, NowPlaying, type SleepTimer } from './components/NowPlaying';
+import {
+  addToQueue,
+  clearUpcoming,
+  currentId,
+  cycleRepeat,
+  EMPTY_QUEUE,
+  move as moveInQueue,
+  playNext,
+  prune,
+  removeAt,
+  setShuffle,
+  startQueue,
+  step,
+  type QueueState,
+} from './player/queue';
 import {
   formatTime,
   MOCK_ALBUMS,
@@ -69,8 +88,19 @@ import {
   canExportBrowserLibrary,
   nextRequestId,
   mediaUrl,
-  coverUrl as desktopCoverUrl,
   wallpaperUrl,
+  setTrackFavorite,
+  chooseAlbumArt,
+  resetAlbumArt,
+  getArtworkDataUrl,
+  getPlaylists,
+  createPlaylist,
+  renamePlaylist,
+  deletePlaylist,
+  setPlaylistTracks,
+  getPlayerState,
+  savePlayerState,
+  type Playlist,
   type AppInfo,
   type DesktopTrack,
   type ImportResult,
@@ -95,6 +125,10 @@ interface LibraryTrack extends PlayerTrackSummary {
   fileName?: string;
   isAvailable?: boolean;
   filePath?: string;
+  isFavorite: boolean;
+  addedAt: number;
+  lastPlayedAt: number | null;
+  artSource: 'override' | 'embedded' | 'none';
 }
 
 interface LibraryAlbum {
@@ -140,6 +174,10 @@ interface StoredTrackBase {
   coverBlob?: Blob;
   audioBlob?: Blob;
   isAvailable?: boolean;
+  albumKey?: string;
+  isFavorite?: boolean;
+  lastPlayedAt?: number | null;
+  artSource?: 'override' | 'embedded' | 'none';
 }
 
 interface ImportedTrackView {
@@ -149,7 +187,8 @@ interface ImportedTrackView {
 
 function tracksToViews(tracks: DesktopTrack[]): ImportedTrackView[] {
   return tracks.map((track) => {
-    const cover = track.hasCover ? desktopCoverUrl(track.id) : undefined;
+    // Album-level art chosen by the main process (override, else the album's embedded cover).
+    const cover = track.artUrl ?? undefined;
     return {
       record: {
         id: track.id,
@@ -167,6 +206,10 @@ function tracksToViews(tracks: DesktopTrack[]): ImportedTrackView[] {
         coverUrl: cover,
         audioUrl: mediaUrl(track.id),
         isAvailable: track.isAvailable,
+        albumKey: track.albumKey,
+        isFavorite: track.isFavorite,
+        lastPlayedAt: track.lastPlayedAt,
+        artSource: track.artSource,
       },
       coverUrl: cover,
     };
@@ -193,15 +236,6 @@ interface StatusBanner {
   message: string;
   details?: string[];
 }
-
-const ARTWORK_VARIANTS: MockTrack['artworkVariant'][] = [
-  'blaze',
-  'koi-wave',
-  'amber-grid',
-  'moss-rings',
-  'crimson-prism',
-  'slate-horizon',
-];
 
 function usePrefersReducedMotion(): boolean {
   const [reduced, setReduced] = useState(() =>
@@ -235,6 +269,19 @@ function formatCodecTag(fileName: string, mimeType: string): string {
   return 'AUDIO';
 }
 
+type SongFilter = 'all' | 'favorites' | 'recent-added' | 'recent-played';
+type SortKey = 'library' | 'title' | 'artist' | 'album' | 'duration' | 'added';
+
+interface NameDialogState {
+  title: string;
+  initial: string;
+  confirmLabel: string;
+  onSubmit: (name: string) => void;
+}
+
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const byText = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+
 function makeSlugId(prefix: string, raw: string): string {
   return `${prefix}:${raw.trim().toLowerCase()}`;
 }
@@ -259,7 +306,7 @@ export function App() {
   );
 
   const [themeId, setThemeId] = useState<ThemeId>(
-    (browserPrefs.themeId ?? 'koi-amber') as ThemeId,
+    (browserPrefs.themeId ?? 'deep-moss') as ThemeId,
   );
   const [contrastMode, setContrastMode] = useState<ContrastMode>(
     (browserPrefs.contrastMode ?? 'standard') as ContrastMode,
@@ -315,10 +362,37 @@ export function App() {
   const [selectedAlbumFilter, setSelectedAlbumFilter] = useState<string | null>(null);
   const [selectedArtistFilter, setSelectedArtistFilter] = useState<string | null>(null);
 
+  // One play queue for the whole app; queueRef is updated together with state so
+  // handlers that run in the same tick see the latest queue.
+  const [queue, setQueue] = useState<QueueState>(EMPTY_QUEUE);
+  const queueRef = useRef<QueueState>(EMPTY_QUEUE);
+  const commitQueue = useCallback((q: QueueState) => {
+    queueRef.current = q;
+    setQueue(q);
+  }, []);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
+  const [songFilter, setSongFilter] = useState<SongFilter>('all');
+  const [sortKey, setSortKey] = useState<SortKey>('library');
+  const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  const [sleepTimer, setSleepTimer] = useState<SleepTimer>(null);
+  const sleepTimerRef = useRef<SleepTimer>(null);
+  const [nameDialog, setNameDialog] = useState<NameDialogState | null>(null);
+  const [menuKey, setMenuKey] = useState<string | null>(null);
+  const pendingSeekRef = useRef<{ id: string; sec: number } | null>(null);
+  const playerRestoredRef = useRef(false);
+
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  /** Saves the queue and position (restored on next launch, without autoplay). Reads refs only. */
+  const persistPlayer = useCallback((sync = false) => {
+    if (!playerRestoredRef.current) return; // never overwrite the saved state before it was restored
+    const audio = audioRef.current;
+    const positionSec = pendingSeekRef.current?.sec ?? (audio?.getAttribute('src') ? audio.currentTime : 0);
+    savePlayerState({ ...queueRef.current, positionSec }, sync);
+  }, []);
   const activeAudioUrlRef = useRef<string | null>(null);
   const wallpaperUrlRef = useRef<string | null>(null);
   const coverUrlsRef = useRef<string[]>([]);
@@ -402,7 +476,7 @@ export function App() {
           : ((browserPrefs as unknown) as Partial<Preferences>);
 
         if (!cancelled) {
-          setThemeId((prefs.themeId ?? 'koi-amber') as ThemeId);
+          setThemeId((prefs.themeId ?? 'deep-moss') as ThemeId);
           setContrastMode((prefs.contrastMode ?? 'standard') as ContrastMode);
           setStillOverride(prefs.stillOverride ?? null);
           setWallpaperDimming(prefs.wallpaperDimming ?? 50);
@@ -414,16 +488,18 @@ export function App() {
         }
 
         if (isElectronApp) {
-          const [tracks, storedWallpaper, info, stats] = await Promise.all([
+          const [tracks, storedWallpaper, info, stats, lists] = await Promise.all([
             getDesktopTracks(),
             getDesktopWallpaper(),
             getAppInfo(),
             getAppListeningStats(),
+            getPlaylists(),
           ]);
           nextViews = tracksToViews(tracks);
           if (!cancelled) {
             setAppInfo(info);
             setListeningStats(stats);
+            setPlaylists(lists);
           }
           if (storedWallpaper?.missing) {
             setWallpaperError(
@@ -512,7 +588,13 @@ export function App() {
 
   const libraryTracks: LibraryTrack[] = useMemo(() => {
     if (!isUsingDemoFallback) {
-      return importedViews.map(({ record, coverUrl }, index) => ({
+      // Album-level cover: a track without its own art shows its album's art.
+      const albumCovers = new Map<string, string>();
+      for (const { record, coverUrl } of importedViews) {
+        const key = makeSlugId('album', `${record.album}::${record.artist}`);
+        if (coverUrl && !albumCovers.has(key)) albumCovers.set(key, coverUrl);
+      }
+      return importedViews.map(({ record, coverUrl }) => ({
         id: record.id,
         source: 'imported',
         title: record.title,
@@ -523,13 +605,18 @@ export function App() {
         durationSec: record.durationSec,
         durationLabel: record.durationSec > 0 ? formatTime(record.durationSec) : '--:--',
         codecTag: formatCodecTag(record.fileName, record.mimeType),
-        coverUrl,
+        coverUrl: coverUrl ?? albumCovers.get(makeSlugId('album', `${record.album}::${record.artist}`)),
         audioUrl: record.audioUrl,
-        artworkVariant: ARTWORK_VARIANTS[index % ARTWORK_VARIANTS.length],
+        // Imported music never borrows the Valor vinyl logo: no art means the neutral fallback.
+        artworkVariant: 'fallback' as const,
         accentHex: '#eb9338',
         fileName: record.fileName,
         isAvailable: record.isAvailable ?? true,
         filePath: record.filePath,
+        isFavorite: record.isFavorite ?? false,
+        addedAt: record.addedAt,
+        lastPlayedAt: record.lastPlayedAt ?? null,
+        artSource: record.artSource ?? (coverUrl ? 'embedded' : 'none'),
       }));
     }
 
@@ -546,6 +633,10 @@ export function App() {
       codecTag: 'DEMO',
       artworkVariant: track.artworkVariant,
       accentHex: track.accentHex,
+      isFavorite: false,
+      addedAt: 0,
+      lastPlayedAt: null,
+      artSource: 'none' as const,
     }));
   }, [importedViews, isUsingDemoFallback]);
 
@@ -648,6 +739,36 @@ export function App() {
     });
   }, [libraryTracks, normalizedQuery, selectedAlbumFilter, selectedArtistFilter]);
 
+  const songTracks = useMemo(() => {
+    let list = filteredTracks;
+    if (songFilter === 'favorites') list = list.filter((t) => t.isFavorite);
+    if (songFilter === 'recent-played') {
+      return list
+        .filter((t) => t.lastPlayedAt)
+        .sort((a, b) => (b.lastPlayedAt ?? 0) - (a.lastPlayedAt ?? 0))
+        .slice(0, 50);
+    }
+    if (songFilter === 'recent-added') return [...list].sort((a, b) => b.addedAt - a.addedAt).slice(0, 50);
+    if (sortKey === 'library') return list;
+    const sorted = [...list];
+    if (sortKey === 'title') sorted.sort((a, b) => byText(a.title, b.title));
+    if (sortKey === 'artist') sorted.sort((a, b) => byText(a.artistName, b.artistName) || byText(a.albumTitle, b.albumTitle));
+    if (sortKey === 'album') sorted.sort((a, b) => byText(a.albumTitle, b.albumTitle) || byText(a.title, b.title));
+    if (sortKey === 'duration') sorted.sort((a, b) => a.durationSec - b.durationSec);
+    if (sortKey === 'added') sorted.sort((a, b) => b.addedAt - a.addedAt);
+    return sorted;
+  }, [filteredTracks, songFilter, sortKey]);
+
+  const activePlaylist = playlists.find((pl) => pl.id === activePlaylistId) ?? null;
+  const trackById = useMemo(() => new Map(libraryTracks.map((t) => [t.id, t])), [libraryTracks]);
+  const playlistTracks = useMemo(
+    () =>
+      (activePlaylist?.trackIds ?? [])
+        .map((id) => trackById.get(id))
+        .filter((t): t is LibraryTrack => Boolean(t)),
+    [activePlaylist, trackById],
+  );
+
   const filteredAlbums = useMemo(() => {
     if (!normalizedQuery) return libraryAlbums;
     return libraryAlbums.filter(
@@ -691,8 +812,15 @@ export function App() {
       endedAt: new Date().toISOString(),
       durationSec: Math.round(seg.playedSec * 10) / 10,
     };
-    if (sync) flushListeningSegment(payload);
-    else void recordListeningSegment(payload).catch(() => {});
+    if (sync) {
+      flushListeningSegment(payload);
+      return;
+    }
+    void recordListeningSegment(payload).catch(() => {});
+    const playedAt = Date.now();
+    setImportedViews((prev) =>
+      prev.map((v) => (v.record.id === seg.trackId ? { ...v, record: { ...v.record, lastPlayedAt: playedAt } } : v)),
+    );
   }, []);
 
   const applyDuration = useCallback(
@@ -773,7 +901,28 @@ export function App() {
     [importedViews, endListening, isElectronApp],
   );
 
-  const handleSelectTrack = (track: LibraryTrack) => {
+  const playQueue = useCallback(
+    (q: QueueState, autoplay = true) => {
+      commitQueue(q);
+      const id = currentId(q);
+      if (!id) return;
+      setSelectedTrackId(id);
+      loadAudioForTrack(id, autoplay);
+    },
+    [commitQueue, loadAudioForTrack],
+  );
+
+  const stopAtEnd = useCallback(() => {
+    const audio = audioRef.current;
+    if (audio) {
+      audio.pause();
+      audio.currentTime = 0;
+    }
+    setIsPlaying(false);
+    setCurrentTimeSec(0);
+  }, []);
+
+  const handleSelectTrack = (track: LibraryTrack, context?: LibraryTrack[]) => {
     if (track.source === 'mock') {
       setSelectedTrackId(track.id);
       loadAudioForTrack(track.id, false);
@@ -793,9 +942,8 @@ export function App() {
       return;
     }
 
-    if (selectedTrackId === track.id) {
+    if (selectedTrackId === track.id && audioRef.current?.getAttribute('src')) {
       const audio = audioRef.current;
-      if (!audio) return;
       if (isPlaying) {
         audio.pause();
         setIsPlaying(false);
@@ -808,8 +956,9 @@ export function App() {
       return;
     }
 
-    setSelectedTrackId(track.id);
-    loadAudioForTrack(track.id, true);
+    // Playing from a list queues that list (as shown) starting at this song.
+    const ids = (context ?? songTracks).filter((t) => t.source === 'imported').map((t) => t.id);
+    playQueue(startQueue(queueRef.current, ids, track.id));
   };
 
   const handleTogglePlay = () => {
@@ -822,8 +971,8 @@ export function App() {
         });
         return;
       }
-      setSelectedTrackId(firstImported.id);
-      loadAudioForTrack(firstImported.id, true);
+      const ids = songTracks.filter((t) => t.source === 'imported').map((t) => t.id);
+      playQueue(startQueue(queueRef.current, ids.length ? ids : [firstImported.id], ids[0] ?? firstImported.id));
       return;
     }
 
@@ -845,6 +994,10 @@ export function App() {
 
     const audio = audioRef.current;
     if (!audio) return;
+    if (!audio.getAttribute('src')) {
+      loadAudioForTrack(activeTrack.id, true);
+      return;
+    }
     if (isPlaying) {
       audio.pause();
       setIsPlaying(false);
@@ -872,25 +1025,41 @@ export function App() {
     setCurrentTimeSec(timeSec);
   };
 
+  /** Next/previous through the queue. `auto` = the track ended by itself. */
   const handleStepTrack = useCallback(
-    (direction: -1 | 1) => {
-      const pool = filteredTracks.length > 0 ? filteredTracks : libraryTracks;
-      if (pool.length === 0) return;
-
-      if (!activeTrack) {
-        const first = pool[0];
-        setSelectedTrackId(first.id);
-        loadAudioForTrack(first.id, first.source === 'imported');
+    (direction: -1 | 1, auto = false) => {
+      const audio = audioRef.current;
+      const q = queueRef.current;
+      if (q.items.length === 0) {
+        const pool = libraryTracks;
+        if (pool.length === 0) return;
+        if (pool[0].source === 'mock') {
+          // Demo library: move the preview selection, never pretend to play.
+          const idx = activeTrack ? pool.findIndex((t) => t.id === activeTrack.id) : -1;
+          const nextTrack = pool[(idx + direction + pool.length) % pool.length];
+          setSelectedTrackId(nextTrack.id);
+          loadAudioForTrack(nextTrack.id, false);
+          return;
+        }
+        const ids = pool.filter((t) => t.source === 'imported').map((t) => t.id);
+        const start = activeTrack && ids.includes(activeTrack.id) ? activeTrack.id : ids[0];
+        if (start) playQueue(startQueue(q, ids, start));
         return;
       }
-
-      const idx = pool.findIndex((t) => t.id === activeTrack.id);
-      const safeIdx = idx >= 0 ? idx : 0;
-      const nextTrack = pool[(safeIdx + direction + pool.length) % pool.length];
-      setSelectedTrackId(nextTrack.id);
-      loadAudioForTrack(nextTrack.id, nextTrack.source === 'imported');
+      // Previous restarts the current song when more than 3 seconds in.
+      if (direction === -1 && !auto && audio && audio.currentTime > 3) {
+        audio.currentTime = 0;
+        setCurrentTimeSec(0);
+        return;
+      }
+      const next = step(q, direction, auto);
+      if (!next) {
+        stopAtEnd();
+        return;
+      }
+      playQueue(next, true);
     },
-    [activeTrack, filteredTracks, libraryTracks, loadAudioForTrack],
+    [activeTrack, libraryTracks, loadAudioForTrack, playQueue, stopAtEnd],
   );
 
   // Audio element event listeners (one <audio> element for the whole app)
@@ -926,14 +1095,29 @@ export function App() {
     const onEnded = () => {
       setIsPlaying(false);
       endListening();
-      handleStepTrack(1);
+      if (sleepTimerRef.current?.kind === 'track') {
+        sleepTimerRef.current = null;
+        setSleepTimer(null);
+        stopAtEnd();
+        return;
+      }
+      handleStepTrack(1, true);
     };
     const onPause = () => {
       setIsPlaying(false);
       endListening();
+      persistPlayer();
     };
     const onPlay = () => setIsPlaying(true);
     const onLoadedMetadata = () => {
+      const pending = pendingSeekRef.current;
+      if (pending && audio.src.endsWith(encodeURIComponent(pending.id))) {
+        pendingSeekRef.current = null;
+        if (pending.sec < (audio.duration || Infinity)) {
+          audio.currentTime = pending.sec;
+          setCurrentTimeSec(pending.sec);
+        }
+      }
       const track = activeTrackRef.current;
       if (!track || track.source !== 'imported' || track.durationSec > 0) return;
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
@@ -968,14 +1152,126 @@ export function App() {
       audio.removeEventListener('loadedmetadata', onLoadedMetadata);
       audio.removeEventListener('error', onError);
     };
-  }, [handleStepTrack, endListening, applyDuration]);
+  }, [handleStepTrack, endListening, applyDuration, stopAtEnd, persistPlayer]);
+
+  // Saves the queue and position (restored on next launch, without autoplay).
+  useEffect(() => {
+    const t = window.setTimeout(() => persistPlayer(), 400);
+    return () => window.clearTimeout(t);
+  }, [queue, persistPlayer]);
+  useEffect(() => {
+    if (!isPlaying) return;
+    const t = window.setInterval(() => persistPlayer(), 15000);
+    return () => window.clearInterval(t);
+  }, [isPlaying, persistPlayer]);
+
+  // Restore the last queue and track once the library is loaded.
+  useEffect(() => {
+    if (libraryLoading || playerRestoredRef.current) return;
+    void getPlayerState()
+      .then((saved) => {
+        if (!saved || isUsingDemoFallback) return;
+        const valid = new Set(importedViews.map((v) => v.record.id));
+        const savedId = saved.items[saved.index] ?? null;
+        const q = prune(
+          { items: saved.items, index: saved.index, original: saved.original, shuffle: saved.shuffle, repeat: saved.repeat },
+          valid,
+        );
+        const id = currentId(q);
+        commitQueue(q);
+        if (!id) return;
+        pendingSeekRef.current = id === savedId && saved.positionSec > 0 ? { id, sec: saved.positionSec } : null;
+        setSelectedTrackId(id);
+        loadAudioForTrack(id, false);
+        if (pendingSeekRef.current) setCurrentTimeSec(pendingSeekRef.current.sec);
+      })
+      .catch(() => {})
+      .finally(() => {
+        playerRestoredRef.current = true;
+      });
+    // Runs once, after the first library load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [libraryLoading]);
+
+  // Drop removed tracks from the queue.
+  useEffect(() => {
+    if (!playerRestoredRef.current || isUsingDemoFallback) return;
+    const valid = new Set(importedViews.map((v) => v.record.id));
+    const q = queueRef.current;
+    if (q.items.some((id) => !valid.has(id))) commitQueue(prune(q, valid));
+  }, [importedViews, isUsingDemoFallback, commitQueue]);
+
+  // Sleep timer (time based); "end of track" is handled in onEnded.
+  useEffect(() => {
+    sleepTimerRef.current = sleepTimer;
+    if (sleepTimer?.kind !== 'time') return;
+    const t = window.setTimeout(() => {
+      audioRef.current?.pause();
+      setSleepTimer(null);
+      setStatusBanner({ tone: 'info', message: 'Sleep timer: playback paused.' });
+    }, Math.max(0, sleepTimer.endsAt - Date.now()));
+    return () => window.clearTimeout(t);
+  }, [sleepTimer]);
+
+  // Windows media keys / System Media Transport Controls via the Media Session API.
+  const actionsRef = useRef({ toggle: () => {}, step: (_d: -1 | 1) => {}, seek: (_s: number) => {} });
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    const ms = navigator.mediaSession;
+    const a = () => actionsRef.current;
+    ms.setActionHandler('play', () => audioRef.current?.paused && a().toggle());
+    ms.setActionHandler('pause', () => audioRef.current && !audioRef.current.paused && a().toggle());
+    ms.setActionHandler('previoustrack', () => a().step(-1));
+    ms.setActionHandler('nexttrack', () => a().step(1));
+    ms.setActionHandler('seekto', (d) => {
+      if (typeof d.seekTime === 'number') a().seek(d.seekTime);
+    });
+  }, []);
+  const msTrack = activeTrack?.source === 'imported' ? activeTrack : null;
+  const [msId, msTitle, msArtist, msAlbum, msCover] = [
+    msTrack?.id, msTrack?.title, msTrack?.artistName, msTrack?.albumTitle, msTrack?.coverUrl,
+  ];
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    if (!msId) {
+      navigator.mediaSession.metadata = null;
+      return;
+    }
+    const base = { title: msTitle, artist: msArtist, album: msAlbum };
+    navigator.mediaSession.metadata = new MediaMetadata(base);
+    if (!msCover) return;
+    let cancelled = false;
+    const withArt = (src: string) => {
+      if (!cancelled) navigator.mediaSession.metadata = new MediaMetadata({ ...base, artwork: [{ src }] });
+    };
+    if (isElectronApp) void getArtworkDataUrl(msId).then((d) => d && withArt(d)).catch(() => {});
+    else withArt(msCover);
+    return () => {
+      cancelled = true;
+    };
+  }, [msId, msTitle, msArtist, msAlbum, msCover, isElectronApp]);
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    navigator.mediaSession.playbackState = isPlaying ? 'playing' : activeTrack ? 'paused' : 'none';
+  }, [isPlaying, activeTrack]);
+
+  // Keyboard shortcuts. Never act while the user types in a field.
+  const shortcutRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => shortcutRef.current(e);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // Flush the open listening segment synchronously when the window closes.
   useEffect(() => {
-    const onBeforeUnload = () => endListening(true);
+    const onBeforeUnload = () => {
+      endListening(true);
+      persistPlayer(true);
+    };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [endListening]);
+  }, [endListening, persistPlayer]);
 
   // Refresh the dashboard numbers whenever playback stops or the view changes.
   useEffect(() => {
@@ -1313,7 +1609,7 @@ export function App() {
         await refreshLibrary();
         if (result.preferences) {
           const prefs = await getAppPreferences();
-          setThemeId((prefs.themeId ?? 'koi-amber') as ThemeId);
+          setThemeId((prefs.themeId ?? 'deep-moss') as ThemeId);
           setContrastMode((prefs.contrastMode ?? 'standard') as ContrastMode);
           setStillOverride(prefs.stillOverride ?? null);
         }
@@ -1451,12 +1747,228 @@ export function App() {
     ? libraryArtists.find((a) => a.id === selectedArtistFilter) ?? null
     : null;
 
-  const renderTrackCard = (track: LibraryTrack) => {
+  const handleSeekBy = (delta: number) => {
+    const audio = audioRef.current;
+    if (!audio || !audio.getAttribute('src')) return;
+    const max = Number.isFinite(audio.duration) ? audio.duration : activeTrack?.durationSec ?? 0;
+    handleSeek(Math.max(0, Math.min(max, audio.currentTime + delta)));
+  };
+
+  const handleShortcut = (e: KeyboardEvent) => {
+    if (e.altKey || e.metaKey || e.defaultPrevented) return;
+    const el = e.target instanceof HTMLElement ? e.target : null;
+    const typing = Boolean(el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)));
+    if (e.key === 'Escape') {
+      if (menuKey) setMenuKey(null);
+      else if (nowPlayingOpen) setNowPlayingOpen(false);
+      return;
+    }
+    if ((e.ctrlKey && e.key.toLowerCase() === 'f') || (!typing && !e.ctrlKey && e.key === '/')) {
+      e.preventDefault();
+      setNowPlayingOpen(false);
+      searchInputRef.current?.focus();
+      return;
+    }
+    if (typing || nameDialog || settingsOpen) return;
+    const onButton = Boolean(el && (el.tagName === 'BUTTON' || el.getAttribute('role') === 'button'));
+    if (e.key === ' ' && !e.ctrlKey && !onButton) {
+      e.preventDefault();
+      handleTogglePlay();
+    } else if (e.ctrlKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      e.preventDefault();
+      handleStepTrack(e.key === 'ArrowRight' ? 1 : -1);
+    } else if (e.ctrlKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      const delta = e.key === 'ArrowUp' ? 0.05 : -0.05;
+      setVolume((v) => Math.round(Math.max(0, Math.min(1, v + delta)) * 100) / 100);
+    } else if (!e.ctrlKey && !e.shiftKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      e.preventDefault();
+      handleSeekBy(e.key === 'ArrowRight' ? 5 : -5);
+    }
+  };
+
+  // Latest handlers for the media-key and keyboard listeners registered once above.
+  useEffect(() => {
+    actionsRef.current = { toggle: handleTogglePlay, step: (d) => handleStepTrack(d), seek: handleSeek };
+    shortcutRef.current = handleShortcut;
+  });
+
+  // Close the track menu on any outside click.
+  useEffect(() => {
+    if (!menuKey) return;
+    const close = () => setMenuKey(null);
+    document.addEventListener('click', close);
+    return () => document.removeEventListener('click', close);
+  }, [menuKey]);
+
+  const handleToggleFavorite = async (trackId: string) => {
+    const track = trackById.get(trackId);
+    if (!isElectronApp || !track || track.source !== 'imported') return;
+    const apply = (fav: boolean) =>
+      setImportedViews((prev) =>
+        prev.map((v) => (v.record.id === trackId ? { ...v, record: { ...v.record, isFavorite: fav } } : v)),
+      );
+    apply(!track.isFavorite);
+    try {
+      await setTrackFavorite(trackId, !track.isFavorite);
+    } catch (err) {
+      apply(track.isFavorite);
+      setStatusBanner({ tone: 'error', message: `Could not update favorites: ${errText(err)}` });
+    }
+  };
+
+  const handleQueueTrack = (track: LibraryTrack, next: boolean) => {
+    const q = queueRef.current;
+    const updated = next ? playNext(q, track.id) : addToQueue(q, track.id);
+    if (q.items.length === 0) playQueue(updated, true);
+    else commitQueue(updated);
+    setStatusBanner({ tone: 'info', message: next ? `"${track.title}" will play next.` : `Added "${track.title}" to the queue.` });
+  };
+
+  const playlistAction = async (action: () => Promise<unknown>, failure: string, success?: string) => {
+    try {
+      await action();
+      setPlaylists(await getPlaylists());
+      if (success) setStatusBanner({ tone: 'info', message: success });
+    } catch (err) {
+      setStatusBanner({ tone: 'error', message: `${failure}: ${errText(err)}` });
+    }
+  };
+
+  const handleNewPlaylist = (addTrackId?: string) =>
+    setNameDialog({
+      title: 'New playlist',
+      initial: '',
+      confirmLabel: 'Create',
+      onSubmit: (name) =>
+        void playlistAction(
+          async () => {
+            const id = await createPlaylist(name);
+            if (addTrackId) await setPlaylistTracks(id, [addTrackId]);
+            if (!addTrackId) setActivePlaylistId(id);
+          },
+          'Could not create the playlist',
+          `Created playlist "${name}".`,
+        ),
+    });
+
+  const handleRenamePlaylist = (pl: Playlist) =>
+    setNameDialog({
+      title: 'Rename playlist',
+      initial: pl.name,
+      confirmLabel: 'Rename',
+      onSubmit: (name) => void playlistAction(() => renamePlaylist(pl.id, name), 'Could not rename the playlist'),
+    });
+
+  const handleDeletePlaylist = (pl: Playlist) => {
+    if (!window.confirm(`Delete the playlist "${pl.name}"?\n\nOnly the playlist is deleted. The songs stay in your library and no files are touched.`)) return;
+    setActivePlaylistId(null);
+    void playlistAction(() => deletePlaylist(pl.id), 'Could not delete the playlist', `Deleted playlist "${pl.name}".`);
+  };
+
+  const editPlaylist = (pl: Playlist, ids: string[]) =>
+    void playlistAction(() => setPlaylistTracks(pl.id, ids), 'Could not update the playlist');
+
+  const handleAlbumArt = async (trackId: string, reset: boolean) => {
+    const key = importedViews.find((v) => v.record.id === trackId)?.record.albumKey;
+    if (!key) return;
+    try {
+      if (reset) await resetAlbumArt(key);
+      else if (!(await chooseAlbumArt(key))) return;
+      await refreshLibrary();
+      setStatusBanner({
+        tone: 'info',
+        message: reset
+          ? 'Album artwork reset to the artwork embedded in the music files.'
+          : "Album artwork updated. A copy is kept in Valor's data folder; your music files are unchanged.",
+      });
+    } catch (err) {
+      setStatusBanner({ tone: 'error', message: `Could not change the album artwork: ${errText(err)}` });
+    }
+  };
+
+  const renderTrackMenu = (track: LibraryTrack, playlistCtx?: { pl: Playlist; index: number }) => {
+    const playable = track.source === 'imported' && track.isAvailable;
+    return (
+      <div
+        className="track-menu"
+        role="menu"
+        onClick={(e) => {
+          e.stopPropagation();
+          setMenuKey(null); // any item click closes the menu
+        }}
+      >
+        {playable && (
+          <>
+            <button type="button" role="menuitem" onClick={() => handleQueueTrack(track, true)}>Play next</button>
+            <button type="button" role="menuitem" onClick={() => handleQueueTrack(track, false)}>Add to queue</button>
+          </>
+        )}
+        {isElectronApp && (
+          <>
+            <div className="track-menu-label">Add to playlist</div>
+            {playlists.map((pl) => (
+              <button
+                key={pl.id}
+                type="button"
+                role="menuitem"
+                onClick={() =>
+                  void playlistAction(
+                    () => setPlaylistTracks(pl.id, [...pl.trackIds, track.id]),
+                    'Could not add to the playlist',
+                    `Added "${track.title}" to "${pl.name}".`,
+                  )
+                }
+              >
+                {pl.name}
+              </button>
+            ))}
+            <button type="button" role="menuitem" onClick={() => handleNewPlaylist(track.id)}>
+              <PlusIcon size={11} /> New playlist…
+            </button>
+            {playlistCtx && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => editPlaylist(playlistCtx.pl, playlistCtx.pl.trackIds.filter((_, i) => i !== playlistCtx.index))}
+              >
+                Remove from this playlist
+              </button>
+            )}
+            <div className="track-menu-sep" />
+            <button type="button" role="menuitem" onClick={() => void handleAlbumArt(track.id, false)}>
+              Change album artwork…
+            </button>
+            {track.artSource === 'override' && (
+              <button type="button" role="menuitem" onClick={() => void handleAlbumArt(track.id, true)}>
+                Reset album artwork
+              </button>
+            )}
+            <button type="button" role="menuitem" onClick={() => void handleLocateTrack(track.id)}>
+              Locate file…
+            </button>
+          </>
+        )}
+        <div className="track-menu-sep" />
+        <button type="button" role="menuitem" className="is-danger" onClick={() => void handleRemoveTrack(track.id)}>
+          Remove from library…
+        </button>
+      </div>
+    );
+  };
+
+  const renderTrackCard = (
+    track: LibraryTrack,
+    index = 0,
+    list?: LibraryTrack[],
+    playlistCtx?: { pl: Playlist; index: number },
+  ) => {
+    const rowKey = `${track.id}:${index}`;
     const isCurrent = activeTrack?.id === track.id;
     const isUnavailable = track.source === 'imported' && !track.isAvailable;
     return (
       <div
-        key={track.id}
+        key={rowKey}
         className={`track-card-wrap ${isCurrent ? 'is-active' : ''}${
           isUnavailable ? ' is-unavailable' : ''
         }`}
@@ -1467,13 +1979,13 @@ export function App() {
           onKeyDown={(e) => {
             if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
               e.preventDefault();
-              handleSelectTrack(track);
+              handleSelectTrack(track, list);
             }
           }}
           className={`track-card ${isCurrent ? 'is-active' : ''}${
             isUnavailable ? ' is-unavailable' : ''
           }`}
-          onClick={() => handleSelectTrack(track)}
+          onClick={() => handleSelectTrack(track, list)}
           aria-label={isUnavailable ? `${track.title} — file not located` : undefined}
         >
           <div className="track-card-art">
@@ -1518,22 +2030,40 @@ export function App() {
               >
                 Locate
               </button>
-            ) : (
-              <button
-                type="button"
-                className="track-remove-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void handleRemoveTrack(track.id);
-                }}
-                aria-label={`Remove ${track.title} from Valor library`}
-                title="Remove from Valor library (keeps file on device)"
-              >
-                <TrashIcon size={13} />
-              </button>
-            )}
+            ) : null}
           </div>
         </div>
+        {track.source === 'imported' && (
+          <div className="track-actions">
+            {isElectronApp && (
+              <button
+                type="button"
+                className={`track-action-btn ${track.isFavorite ? 'is-favorite' : ''}`}
+                onClick={() => void handleToggleFavorite(track.id)}
+                aria-pressed={track.isFavorite}
+                aria-label={track.isFavorite ? `Remove ${track.title} from favorites` : `Add ${track.title} to favorites`}
+                title={track.isFavorite ? 'Favorite' : 'Add to favorites'}
+              >
+                <HeartIcon size={13} filled={track.isFavorite} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="track-action-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenuKey(menuKey === rowKey ? null : rowKey);
+              }}
+              aria-haspopup="menu"
+              aria-expanded={menuKey === rowKey}
+              aria-label={`More actions for ${track.title}`}
+              title="Play next, add to queue or playlist, artwork, remove"
+            >
+              <MoreIcon size={14} />
+            </button>
+            {menuKey === rowKey && renderTrackMenu(track, playlistCtx)}
+          </div>
+        )}
       </div>
     );
   };
@@ -1545,7 +2075,9 @@ export function App() {
         ? 'ALBUMS'
         : activeNav === 'artists'
           ? 'ARTISTS'
-          : 'TRACKS';
+          : activeNav === 'playlists'
+            ? 'PLAYLISTS'
+            : 'TRACKS';
 
   return (
     <div className="app-shell">
@@ -1705,7 +2237,7 @@ export function App() {
         <button
           type="button"
           className="featured-strip"
-          onClick={() => handleSwitchNav(activeTrack ? 'songs' : 'home')}
+          onClick={() => (activeTrack ? setNowPlayingOpen(true) : handleSwitchNav('home'))}
         >
           <div className="featured-strip-left">
             <CoverArt
@@ -1771,6 +2303,16 @@ export function App() {
               <ArtistIcon size={14} />
               <span>ARTISTS</span>
             </button>
+            {isElectronApp && (
+              <button
+                type="button"
+                className={`nav-pill-btn ${activeNav === 'playlists' ? 'is-active' : ''}`}
+                onClick={() => handleSwitchNav('playlists')}
+              >
+                <PlaylistIcon size={14} />
+                <span>PLAYLISTS</span>
+              </button>
+            )}
           </nav>
 
           <div className="search-pill">
@@ -1976,7 +2518,7 @@ export function App() {
                   </div>
 
                   <div className="tracks-grid">
-                    {filteredTracks.slice(0, 6).map(renderTrackCard)}
+                    {filteredTracks.slice(0, 6).map((t, i, arr) => renderTrackCard(t, i, arr))}
                   </div>
                 </div>
               )}
@@ -1984,7 +2526,46 @@ export function App() {
               {/* SONGS VIEW */}
               {activeNav === 'songs' && (
                 <>
-                  {filteredTracks.length === 0 ? (
+                  {!isUsingDemoFallback && (
+                    <div className="songs-toolbar">
+                      <div className="songs-filter" role="group" aria-label="Show">
+                        {(
+                          [
+                            ['all', 'All songs'],
+                            ...(isElectronApp ? [['favorites', 'Favorites']] : []),
+                            ['recent-added', 'Recently added'],
+                            ...(isElectronApp ? [['recent-played', 'Recently played']] : []),
+                          ] as [SongFilter, string][]
+                        ).map(([id, label]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            className={`songs-filter-btn ${songFilter === id ? 'is-active' : ''}`}
+                            aria-pressed={songFilter === id}
+                            onClick={() => setSongFilter(id)}
+                          >
+                            {id === 'favorites' && <HeartIcon size={11} filled={songFilter === id} />} {label}
+                          </button>
+                        ))}
+                      </div>
+                      <label className="songs-sort">
+                        Sort
+                        <select
+                          value={sortKey}
+                          onChange={(e) => setSortKey(e.target.value as SortKey)}
+                          disabled={songFilter === 'recent-added' || songFilter === 'recent-played'}
+                        >
+                          <option value="library">Library order</option>
+                          <option value="title">Title</option>
+                          <option value="artist">Artist</option>
+                          <option value="album">Album</option>
+                          <option value="duration">Duration</option>
+                          <option value="added">Date added (newest)</option>
+                        </select>
+                      </label>
+                    </div>
+                  )}
+                  {songTracks.length === 0 ? (
                     <div className="empty-state">
                       <p>No music found</p>
                       <button
@@ -1994,6 +2575,7 @@ export function App() {
                           setSearchQuery('');
                           setSelectedAlbumFilter(null);
                           setSelectedArtistFilter(null);
+                          setSongFilter('all');
                         }}
                       >
                         Reset filters
@@ -2001,10 +2583,115 @@ export function App() {
                     </div>
                   ) : (
                     <div className="tracks-grid">
-                      {filteredTracks.map(renderTrackCard)}
+                      {songTracks.map((t, i, arr) => renderTrackCard(t, i, arr))}
                     </div>
                   )}
                 </>
+              )}
+
+              {/* PLAYLISTS VIEW */}
+              {activeNav === 'playlists' && (
+                <div className="playlists-view">
+                  {!activePlaylist ? (
+                    <>
+                      <div className="playlists-head">
+                        <p>Playlists only reference songs in your library. Deleting a playlist never deletes music.</p>
+                        <button type="button" className="playlist-btn is-primary" onClick={() => handleNewPlaylist()}>
+                          <PlusIcon size={12} /> New playlist
+                        </button>
+                      </div>
+                      {playlists.length === 0 ? (
+                        <div className="empty-state">
+                          <p>No playlists yet. Create one, or use “⋯ → Add to playlist” on any song.</p>
+                        </div>
+                      ) : (
+                        <div className="albums-grid">
+                          {playlists.map((pl) => (
+                            <button key={pl.id} type="button" className="album-card is-large" onClick={() => setActivePlaylistId(pl.id)}>
+                              <span className="playlist-tile" aria-hidden="true">
+                                <PlaylistIcon size={30} />
+                              </span>
+                              <div className="album-card-info">
+                                <strong>{pl.name}</strong>
+                                <small>
+                                  {pl.trackIds.length} song{pl.trackIds.length === 1 ? '' : 's'}
+                                </small>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div className="playlists-head">
+                        <button type="button" className="playlist-btn" onClick={() => setActivePlaylistId(null)}>
+                          ← All playlists
+                        </button>
+                        <h3>{activePlaylist.name}</h3>
+                        <span className="library-count">{playlistTracks.length} songs</span>
+                        <span className="playlists-head-actions">
+                          <button
+                            type="button"
+                            className="playlist-btn is-primary"
+                            disabled={!playlistTracks.some((t) => t.isAvailable)}
+                            onClick={() => {
+                              const first = playlistTracks.find((t) => t.isAvailable);
+                              if (first) handleSelectTrack(first, playlistTracks);
+                            }}
+                          >
+                            <PlayIcon size={11} /> Play
+                          </button>
+                          <button type="button" className="playlist-btn" onClick={() => handleRenamePlaylist(activePlaylist)}>
+                            Rename
+                          </button>
+                          <button type="button" className="playlist-btn is-danger" onClick={() => handleDeletePlaylist(activePlaylist)}>
+                            Delete
+                          </button>
+                        </span>
+                      </div>
+                      {playlistTracks.length === 0 ? (
+                        <div className="empty-state">
+                          <p>This playlist is empty. Use “⋯ → Add to playlist” on a song.</p>
+                        </div>
+                      ) : (
+                        <div className="playlist-rows">
+                          {playlistTracks.map((t, i, arr) => (
+                            <div key={`${t.id}:${i}`} className="playlist-row">
+                              <span className="playlist-order">
+                                <button
+                                  type="button"
+                                  disabled={i === 0}
+                                  aria-label={`Move ${t.title} up`}
+                                  onClick={() => {
+                                    const ids = [...activePlaylist.trackIds];
+                                    [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]];
+                                    editPlaylist(activePlaylist, ids);
+                                  }}
+                                >
+                                  ↑
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={i === arr.length - 1}
+                                  aria-label={`Move ${t.title} down`}
+                                  onClick={() => {
+                                    const ids = [...activePlaylist.trackIds];
+                                    [ids[i + 1], ids[i]] = [ids[i], ids[i + 1]];
+                                    editPlaylist(activePlaylist, ids);
+                                  }}
+                                >
+                                  ↓
+                                </button>
+                              </span>
+                              {renderTrackCard(t, i, arr, { pl: activePlaylist, index: i })}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
               )}
 
               {/* ALBUMS VIEW */}
@@ -2146,10 +2833,68 @@ export function App() {
         onPrev={() => handleStepTrack(-1)}
         onNext={() => handleStepTrack(1)}
         onJumpToSongs={() => handleSwitchNav('songs')}
+        onOpenNowPlaying={() => setNowPlayingOpen(true)}
+        shuffle={queue.shuffle}
+        repeat={queue.repeat}
+        onToggleShuffle={() => commitQueue(setShuffle(queueRef.current, !queueRef.current.shuffle))}
+        onCycleRepeat={() => commitQueue({ ...queueRef.current, repeat: cycleRepeat(queueRef.current.repeat) })}
         onLocate={
           selectedTrackId ? () => void handleLocateTrack(selectedTrackId) : undefined
         }
       />
+
+      {nowPlayingOpen && (
+        <NowPlaying
+          track={activeTrack}
+          isFavorite={activeTrack?.isFavorite ?? false}
+          canFavorite={isElectronApp && activeTrack?.source === 'imported'}
+          isPlaying={isPlaying}
+          currentTimeSec={currentTimeSec}
+          shuffle={queue.shuffle}
+          repeat={queue.repeat}
+          queue={queue.items.map((id) => trackById.get(id)).filter((t): t is LibraryTrack => Boolean(t))}
+          queueIndex={queue.index}
+          sleepTimer={sleepTimer}
+          onClose={() => setNowPlayingOpen(false)}
+          onTogglePlay={handleTogglePlay}
+          onPrev={() => handleStepTrack(-1)}
+          onNext={() => handleStepTrack(1)}
+          onSeek={handleSeek}
+          onToggleShuffle={() => commitQueue(setShuffle(queueRef.current, !queueRef.current.shuffle))}
+          onCycleRepeat={() => commitQueue({ ...queueRef.current, repeat: cycleRepeat(queueRef.current.repeat) })}
+          onToggleFavorite={() => activeTrack && void handleToggleFavorite(activeTrack.id)}
+          onPlayIndex={(i) => playQueue({ ...queueRef.current, index: i })}
+          onMove={(from, to) => commitQueue(moveInQueue(queueRef.current, from, to))}
+          onRemove={(i) => {
+            const q = queueRef.current;
+            const next = removeAt(q, i);
+            if (i === q.index) {
+              if (currentId(next)) playQueue(next, isPlaying);
+              else {
+                commitQueue(next);
+                stopIfActive(q.items[i]);
+              }
+            } else commitQueue(next);
+          }}
+          onClearQueue={() => commitQueue(clearUpcoming(queueRef.current))}
+          onSetSleep={(v) =>
+            setSleepTimer(v === null ? null : v === 'track' ? { kind: 'track' } : { kind: 'time', endsAt: Date.now() + v * 60000 })
+          }
+        />
+      )}
+
+      {nameDialog && (
+        <NameDialog
+          title={nameDialog.title}
+          initial={nameDialog.initial}
+          confirmLabel={nameDialog.confirmLabel}
+          onCancel={() => setNameDialog(null)}
+          onSubmit={(name) => {
+            setNameDialog(null);
+            nameDialog.onSubmit(name);
+          }}
+        />
+      )}
 
       {/* Settings Dialog */}
       <SettingsModal

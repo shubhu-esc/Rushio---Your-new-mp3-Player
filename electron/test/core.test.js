@@ -58,7 +58,7 @@ test('database: migrate, import copy, hash duplicate, prefs, reopen', async () =
   assert.strictEqual(tracks[0].artist, 'Unknown Artist');
   assert.ok(tracks[0].isManaged && tracks[0].filePath.startsWith(path.join(tmp, 'lib')));
   assert.strictEqual(db.setPreferences({ volume: 5, themeId: 'evil', density: 'compact' }).volume, 1);
-  assert.strictEqual(db.getPreferences().themeId, 'koi-amber');
+  assert.strictEqual(db.getPreferences().themeId, 'deep-moss');
   await db.initDb(dataDir); // reopen: data persisted, migrations idempotent
   assert.strictEqual(db.getTracks().length, 1);
   assert.strictEqual(db.getPreferences().density, 'compact');
@@ -108,4 +108,52 @@ test('migration: copies export, restores prefs/wallpaper, rerun is idempotent, c
   const r3 = await migration.runMigration({ ...opts, isCancelled: () => true });
   assert.deepStrictEqual([r3.cancelled, r3.complete], [true, false]);
   assert.ok(fs.existsSync(path.join(exp, 'audio', '1.mp3')), 'export left intact');
+});
+
+test('v4: album-level art, overrides, favorites, playlists, player state', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'valor-v4-'));
+  await db.initDb(path.join(tmp, 'data'));
+  const covers = path.join(tmp, 'data', 'covers');
+  fs.mkdirSync(covers, { recursive: true });
+  const add = (n, album, cover) => {
+    const coverPath = cover ? path.join(covers, `${n}.jpg`) : null;
+    if (coverPath) fs.writeFileSync(coverPath, 'img');
+    const file = path.join(tmp, `${n}.mp3`);
+    fs.writeFileSync(file, 'x');
+    return db.insertTrack({ filePath: file, fileName: `${n}.mp3`, contentHash: n, title: n, artist: 'Band', album,
+      durationSec: 1, mimeType: 'audio/mpeg', fileSize: 1, lastModified: 0, coverPath, coverMimeType: cover ? 'image/jpeg' : null });
+  };
+  const a = add('a', 'LP', false);
+  const b = add('b', 'lp', true); // same album, different case
+  const c = add('c', 'Single', false);
+  let byId = Object.fromEntries(db.getTracks().map((t) => [t.id, t]));
+  assert.strictEqual(byId[a].albumKey, byId[b].albumKey);
+  assert.strictEqual(byId[a].artUrl, `valor://cover/${b}`, 'track without art shows the album cover');
+  assert.strictEqual(byId[a].artSource, 'embedded');
+  assert.strictEqual(byId[c].artUrl, null);
+
+  db.setAlbumArt(byId[a].albumKey, path.join(tmp, 'override.png'));
+  byId = Object.fromEntries(db.getTracks().map((t) => [t.id, t]));
+  assert.ok(byId[a].artUrl.startsWith('valor://album-art/') && byId[b].artSource === 'override');
+  db.clearAlbumArt(byId[a].albumKey);
+  assert.strictEqual(db.getTracks().find((t) => t.id === b).artSource, 'embedded');
+
+  db.setFavorite(c, true);
+  assert.deepStrictEqual(db.getTracks().filter((t) => t.isFavorite).map((t) => t.id), [c]);
+
+  const pl = db.createPlaylist('Road');
+  db.setPlaylistTracks(pl, [c, a, 'nope', c]);
+  assert.deepStrictEqual(db.getPlaylists()[0].trackIds, [c, a, c]);
+  db.deleteTrack(a);
+  assert.deepStrictEqual(db.getPlaylists()[0].trackIds, [c, c], 'deleting a track drops it from playlists');
+  db.deletePlaylist(pl);
+  assert.strictEqual(db.getPlaylists().length, 0);
+  assert.strictEqual(db.getTracks().length, 2, 'deleting a playlist keeps tracks');
+
+  db.setPlayerState(db.sanitizePlayerState({ items: [b, c, 5], index: 9, shuffle: true, repeat: 'bogus', positionSec: 42, original: null }));
+  assert.deepStrictEqual(db.getPlayerState(), { items: [b, c], index: 1, original: null, shuffle: true, repeat: 'off', positionSec: 42 });
+
+  db.recordSegment({ trackId: b, trackTitle: 'b', trackArtist: '', trackAlbum: '', startedAt: new Date().toISOString(), endedAt: new Date().toISOString(), durationSec: 5 });
+  assert.ok(db.getTracks().find((t) => t.id === b).lastPlayedAt > 0);
+  db.flushDb();
 });
