@@ -111,6 +111,16 @@ How it works and what is stored:
 * **Sleep timer** (Now Playing): 15/30/45/60 minutes, or *end of this track*.
 * **Windows media keys and the Windows media flyout** (System Media Transport Controls) show the title, artist, album and artwork, and support play/pause, next and previous. This was checked on Windows 11 by reading the session through the Windows media API.
 
+### Folders and equalizer
+
+The top of the main screen shows **Folders** and the **Equalizer** side by side. They stack below 620 px of window width.
+
+* **Folders** lists where your music came from: each imported folder by its original name, plus *Individual imports*, *YouTube*, *Spotify · <playlist>* and *From Browser*, with a track count. Choosing one filters the song list, and the *Folder: …* chip clears the filter. The label is saved with each track when it is imported, so it stays correct if you later move or rename the original folder, and Valor never rescans it. Full paths are not shown. Folder imports still keep their subfolders inside Valor's media folder (`Music\<folder>\<subfolders>\`).
+  * Songs imported before this version were labelled once, on first start, from where their copies sit in Valor's media folder. A database backup (`valor.db.bak-v4`) is made first.
+* **Equalizer.** Six bands (60 Hz, 230 Hz, 910 Hz, 3.6 kHz, 8 kHz, 14 kHz, ±12 dB) process the playing audio through Web Audio. It has presets (Flat, Bass boost, Vocal, Treble boost, Rock, Acoustic), an **On/Off** switch (bypass) and **Reset to flat**. The sliders work with the mouse and with arrow keys. Moving a slider switches to *Custom*. Settings are saved and restored on the next start.
+  * To avoid clipping, Valor lowers the overall level by the largest boost plus 1 dB. A boosted preset therefore sounds slightly quieter overall, while the boosted bands are louder relative to the rest.
+* Still/live background: the **Live Motion** chip in the header and the setting in **Settings** (the gear at the top right).
+
 ### Keyboard shortcuts
 
 Ignored while you type in a text field. Space is also left alone when a button has focus, so it presses that button as usual.
@@ -181,6 +191,8 @@ electron/lib/metadataParser.ts  Node port of src/audio/metadataParser.ts
 electron/test/core.test.js  self-checks (npm test)
 src/player/queue.ts         queue, shuffle and repeat logic (tested by src/player/queue.test.ts)
 src/components/NowPlaying.tsx  Now Playing view, queue editor, sleep timer, name dialog
+src/audio/equalizer.ts      6-band Web Audio equalizer (one graph per <audio>, never rewired)
+src/components/Equalizer.tsx, FoldersPanel.tsx  equalizer and Folders panels
 scripts/dev-desktop.mjs     dev runner (Vite and Electron)
 src/                        React UI (shared by browser and desktop builds)
 src/storage/storageService.ts  the only place the UI touches storage

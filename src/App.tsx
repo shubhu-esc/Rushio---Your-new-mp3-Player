@@ -7,7 +7,6 @@ import {
   ChevronRightIcon,
   CloseIcon,
   DiscIcon,
-  ExpandIcon,
   HeartIcon,
   HomeIcon,
   KoiIcon,
@@ -118,6 +117,8 @@ import {
   isSupportedAudioFile,
   probeWallpaperFile,
 } from './utils/mediaSupport';
+import { Equalizer } from './components/Equalizer';
+import { FoldersPanel } from './components/FoldersPanel';
 import './App.css';
 
 interface LibraryTrack extends PlayerTrackSummary {
@@ -131,6 +132,7 @@ interface LibraryTrack extends PlayerTrackSummary {
   addedAt: number;
   lastPlayedAt: number | null;
   artSource: 'override' | 'embedded' | 'none';
+  importGroup?: string;
 }
 
 interface LibraryAlbum {
@@ -180,6 +182,7 @@ interface StoredTrackBase {
   isFavorite?: boolean;
   lastPlayedAt?: number | null;
   artSource?: 'override' | 'embedded' | 'none';
+  importGroup?: string;
 }
 
 interface ImportedTrackView {
@@ -212,6 +215,7 @@ function tracksToViews(tracks: DesktopTrack[]): ImportedTrackView[] {
         isFavorite: track.isFavorite,
         lastPlayedAt: track.lastPlayedAt,
         artSource: track.artSource,
+        importGroup: track.importGroup,
       },
       coverUrl: cover,
     };
@@ -368,6 +372,7 @@ export function App() {
 
   const [selectedAlbumFilter, setSelectedAlbumFilter] = useState<string | null>(null);
   const [selectedArtistFilter, setSelectedArtistFilter] = useState<string | null>(null);
+  const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
 
   // One play queue for the whole app; queueRef is updated together with state so
   // handlers that run in the same tick see the latest queue.
@@ -624,6 +629,7 @@ export function App() {
         addedAt: record.addedAt,
         lastPlayedAt: record.lastPlayedAt ?? null,
         artSource: record.artSource ?? (coverUrl ? 'embedded' : 'none'),
+        importGroup: record.importGroup,
       }));
     }
 
@@ -736,6 +742,7 @@ export function App() {
     return libraryTracks.filter((track) => {
       if (selectedAlbumFilter && track.albumId !== selectedAlbumFilter) return false;
       if (selectedArtistFilter && track.artistId !== selectedArtistFilter) return false;
+      if (selectedFolder && track.importGroup !== selectedFolder) return false;
       if (!normalizedQuery) return true;
       return (
         track.title.toLowerCase().includes(normalizedQuery) ||
@@ -744,7 +751,13 @@ export function App() {
         (track.fileName?.toLowerCase().includes(normalizedQuery) ?? false)
       );
     });
-  }, [libraryTracks, normalizedQuery, selectedAlbumFilter, selectedArtistFilter]);
+  }, [libraryTracks, normalizedQuery, selectedAlbumFilter, selectedArtistFilter, selectedFolder]);
+
+  const folderGroups = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const t of libraryTracks) if (t.importGroup) counts.set(t.importGroup, (counts.get(t.importGroup) ?? 0) + 1);
+    return [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => byText(a.name, b.name));
+  }, [libraryTracks]);
 
   const songTracks = useMemo(() => {
     let list = filteredTracks;
@@ -2175,7 +2188,8 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <audio ref={audioRef} preload="metadata" />
+      {/* crossOrigin: required for the equalizer (Web Audio) to process valor:// media */}
+      <audio ref={audioRef} preload="metadata" crossOrigin="anonymous" />
 
       <input
         ref={fileInputRef}
@@ -2228,12 +2242,9 @@ export function App() {
       <main className="main-stage">
         {/* Top brand badge */}
         <header className="brand-header">
-          <div className="brand-pill" aria-label="Valor local music player">
-            <span className="brand-pill-logo">VALOR</span>
-            <span className="brand-pill-tag">
-              {isUsingDemoFallback ? 'DEMO FALLBACK' : 'LOCAL LIBRARY'}
-            </span>
-          </div>
+          <span className="brand-wordmark" aria-label="Valor music player">
+            Valor
+          </span>
 
           <div className="header-status-pills">
             <button
@@ -2253,79 +2264,33 @@ export function App() {
               <KoiIcon size={14} />
               <span>{stillBackground ? 'Still Mode' : 'Live Motion'}</span>
             </button>
+            <button
+              type="button"
+              className={`status-chip status-chip-icon ${settingsOpen ? 'is-active' : ''}`}
+              onClick={() => setSettingsOpen(true)}
+              aria-label="Open Valor settings"
+              title="Settings"
+            >
+              <SettingsIcon size={16} />
+            </button>
           </div>
         </header>
 
-        {/* Dual feature showcase cards (Albums & Songs) */}
-        <section className="showcase-grid" aria-label="Quick collections">
-          <article
-            className={`showcase-card ${activeNav === 'albums' ? 'is-focused' : ''}`}
-            onClick={() => handleSwitchNav('albums')}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                handleSwitchNav('albums');
-              }
+        {/* Folders (import sources) + Equalizer */}
+        <div className="top-tools">
+          <FoldersPanel
+            folders={folderGroups}
+            selected={selectedFolder}
+            onSelect={(name) => {
+              setSelectedFolder(name);
+              setSelectedAlbumFilter(null);
+              setSelectedArtistFilter(null);
+              setSongFilter('all');
+              setActiveNav('songs');
             }}
-          >
-            <div className="showcase-card-top">
-              <span className="showcase-meta">
-                {libraryAlbums.length} {isUsingDemoFallback ? 'Demo Albums' : 'Albums'}
-              </span>
-              <span className="showcase-expand" aria-hidden="true">
-                <ExpandIcon size={13} />
-              </span>
-            </div>
-
-            <div className="showcase-vinyl-preview">
-              <VinylDisc variant="blaze" />
-            </div>
-
-            <div className="showcase-card-bottom">
-              <span
-                className={`showcase-label-pill ${activeNav === 'albums' ? 'is-amber' : ''}`}
-              >
-                Albums
-              </span>
-            </div>
-          </article>
-
-          <article
-            className={`showcase-card ${activeNav === 'songs' ? 'is-focused' : ''}`}
-            onClick={() => handleSwitchNav('songs')}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                handleSwitchNav('songs');
-              }
-            }}
-          >
-            <div className="showcase-card-top">
-              <span className="showcase-meta">
-                {libraryTracks.length} {isUsingDemoFallback ? 'Demo Tracks' : 'Tracks'}
-              </span>
-              <span className="showcase-expand" aria-hidden="true">
-                <ExpandIcon size={13} />
-              </span>
-            </div>
-
-            <div className="showcase-vinyl-preview">
-              <VinylDisc variant="blaze" />
-            </div>
-
-            <div className="showcase-card-bottom">
-              <span
-                className={`showcase-label-pill ${activeNav === 'songs' ? 'is-amber' : ''}`}
-              >
-                Songs
-              </span>
-            </div>
-          </article>
-        </section>
+          />
+          <Equalizer audioRef={audioRef} />
+        </div>
 
         {/* Valor Deck: displays selected track details + cover art or library status */}
         <button
@@ -2575,6 +2540,15 @@ export function App() {
                   onClick={() => setSelectedAlbumFilter(null)}
                 >
                   Album: {activeAlbumObj.title} <CloseIcon size={12} />
+                </button>
+              )}
+              {selectedFolder && (
+                <button
+                  type="button"
+                  className="active-filter-chip"
+                  onClick={() => setSelectedFolder(null)}
+                >
+                  Folder: {selectedFolder} <CloseIcon size={12} />
                 </button>
               )}
               {activeArtistObj && (
@@ -2906,37 +2880,6 @@ export function App() {
           )}
         </section>
       </main>
-
-      {/* Right-edge floating action rail */}
-      <aside className="right-utility-rail" aria-label="Quick tools">
-        <button
-          type="button"
-          className="utility-circle-btn"
-          onClick={() => searchInputRef.current?.focus()}
-          aria-label="Focus search"
-          title="Focus search"
-        >
-          <SearchIcon size={17} />
-        </button>
-        <button
-          type="button"
-          className={`utility-circle-btn ${settingsOpen ? 'is-active' : ''}`}
-          onClick={() => setSettingsOpen(true)}
-          aria-label="Open Valor settings and wallpaper picker"
-          title="Settings & Wallpaper"
-        >
-          <SettingsIcon size={17} />
-        </button>
-        <button
-          type="button"
-          className={`utility-circle-btn ${stillBackground ? 'is-active' : ''}`}
-          onClick={() => setStillOverride(!stillBackground)}
-          aria-label={stillBackground ? 'Enable background motion' : 'Use still background mode'}
-          title={stillBackground ? 'Enable background motion' : 'Use still background mode'}
-        >
-          <KoiIcon size={17} />
-        </button>
-      </aside>
 
       {/* Bottom-right Compact Player */}
       <CompactPlayer

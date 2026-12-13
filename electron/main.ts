@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  albumExists, clearAlbumArt, deleteSetting, getAlbumArtFile, hasTitleArtist, createPlaylist, deletePlaylist, flushDb, getPlayerState, getPlaylists,
+  albumExists, backfillImportGroups, clearAlbumArt, deleteSetting, INDIVIDUAL_GROUP, getAlbumArtFile, hasTitleArtist, createPlaylist, deletePlaylist, flushDb, getPlayerState, getPlaylists,
   renamePlaylist, sanitizePlayerState, setAlbumArt, setFavorite, setPlayerState, setPlaylistTracks,
   clearWallpaperRow, deleteTrack, getDbPath, getListeningStats, getPreferences, getSetting,
   getTrackPaths, getTracks, getWallpaperRow, initDb, recordSegment, replaceTrackFile,
@@ -93,6 +93,7 @@ app.on('web-contents-created', (_e, contents) => {
 app.whenReady().then(async () => {
   try {
     await initDb(dataDir);
+    backfillImportGroups(musicDir());
   } catch (err) {
     dialog.showErrorBox('Valor could not open its database', `${(err as Error).message}\n\nDatabase: ${path.join(dataDir, 'valor.db')}`);
     app.quit();
@@ -185,7 +186,7 @@ handle('app:openLibraryFolder', async () => {
 
 handle('library:getTracks', () => getTracks());
 
-async function runImport(requestId: string, files: Array<{ source: string; destDir: string }>): Promise<ImportResult> {
+async function runImport(requestId: string, files: Array<{ source: string; destDir: string }>, group: string): Promise<ImportResult> {
   const result: ImportResult = { imported: 0, duplicates: 0, unsupported: 0, failed: 0, cancelled: false, errors: [] };
   try {
     await ensureWritable(musicDir());
@@ -200,7 +201,7 @@ async function runImport(requestId: string, files: Array<{ source: string; destD
       break;
     }
     progress(requestId, i + 1, files.length, path.basename(files[i].source));
-    countOutcome(result, await ingestAudio(files[i].source, files[i].destDir, coverCacheDir));
+    countOutcome(result, await ingestAudio(files[i].source, files[i].destDir, coverCacheDir, { group }));
   }
   cancelled.delete(requestId);
   return result;
@@ -214,7 +215,7 @@ handle('library:importFiles', async (requestId) => {
     filters: [{ name: 'Audio', extensions: AUDIO_EXTS }, { name: 'All files', extensions: ['*'] }],
   });
   if (res.canceled || res.filePaths.length === 0) return null;
-  return runImport(id, res.filePaths.map((source) => ({ source, destDir: musicDir() })));
+  return runImport(id, res.filePaths.map((source) => ({ source, destDir: musicDir() })), INDIVIDUAL_GROUP);
 });
 
 handle('library:importFolder', async (requestId) => {
@@ -236,6 +237,7 @@ handle('library:importFolder', async (requestId) => {
       source,
       destDir: path.join(musicDir(), base, ...path.relative(root, path.dirname(source)).split(path.sep).filter(Boolean).map(safeName)),
     })),
+    path.basename(root) || 'Imported Folder',
   );
   result.unsupported += all.length - audio.length;
   if (all.length - audio.length > 0) result.errors.push(`${all.length - audio.length} non-audio file(s) in the folder were skipped.`);
@@ -359,7 +361,7 @@ handle('library:downloadYouTube', async (requestId, rawUrl) => {
       onProgress: (pct, title) => progress(id, Math.round(pct), 100, title),
     });
     progress(id, 100, 100, 'Converting and adding to library…');
-    countOutcome(result, await ingestAudio(file, destDir, coverCacheDir));
+    countOutcome(result, await ingestAudio(file, destDir, coverCacheDir, { group: 'YouTube' }));
   } catch (err) {
     if (controller.signal.aborted) result.cancelled = true;
     else {
@@ -530,7 +532,12 @@ handle('library:downloadSpotify', async (requestId, rawLink) => {
           onProgress: (pct) => progress(id, i + 1, list.tracks.length, `${label} · ${Math.round(pct)}%`),
         });
         // Spotify's names, not the YouTube video's, so songs group and match correctly.
-        countOutcome(result, await ingestAudio(file, destDir, coverCacheDir, { title: t.title, artist: t.artists, album: t.album }));
+        countOutcome(result, await ingestAudio(file, destDir, coverCacheDir, {
+          title: t.title,
+          artist: t.artists,
+          album: t.album,
+          group: link.kind === 'track' ? 'Spotify' : `Spotify · ${list.name}`,
+        }));
       } catch (err) {
         if (controller.signal.aborted) break;
         result.failed += 1;

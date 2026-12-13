@@ -30,6 +30,8 @@ export interface TrackRow {
   artUrl: string | null;
   artSource: 'override' | 'embedded' | 'none';
   isFavorite: boolean;
+  /** Import source: the imported folder's name, "Individual imports", "YouTube", "Spotify · <list>"… */
+  importGroup: string;
   /** True when the file is a copy Valor made inside its managed folder. */
   isManaged: boolean;
   isAvailable: boolean;
@@ -55,6 +57,8 @@ export interface Preferences {
   density: 'compact' | 'comfortable';
   accentColor: string | null;
   volume: number; // 0-1
+  /** 6-band equalizer: on/off, preset id (or 'custom') and band gains in dB (-12..12). */
+  equalizer: { enabled: boolean; preset: string; gains: number[] };
 }
 
 export interface WallpaperInfo {

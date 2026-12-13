@@ -86,6 +86,7 @@ export async function runMigration(opts: {
       durationSec: typeof t.durationSec === 'number' ? t.durationSec : undefined,
       coverFile: cover ?? undefined,
       coverMimeType: text(t.coverMimeType),
+      group: 'From Browser',
     }, name));
   }
 

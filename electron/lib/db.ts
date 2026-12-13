@@ -26,7 +26,7 @@ import type {
  * migrating an existing database a backup copy (valor.db.bak-v<old>) is made.
  */
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 type SqlStatic = Awaited<ReturnType<typeof initSqlJs>>;
 type Database = InstanceType<SqlStatic['Database']>;
@@ -44,6 +44,7 @@ const DEFAULT_PREFS: Preferences = {
   density: 'comfortable',
   accentColor: null,
   volume: 0.8,
+  equalizer: { enabled: true, preset: 'flat', gains: [0, 0, 0, 0, 0, 0] },
 };
 
 const MIGRATIONS: Record<number, string> = {
@@ -103,6 +104,11 @@ const MIGRATIONS: Record<number, string> = {
       position INTEGER NOT NULL
     );
     CREATE INDEX idx_playlist_tracks ON playlist_tracks(playlist_id, position);
+  `,
+  // Where a track was imported from (folder name, "Individual imports", "YouTube"…), stored so the
+  // Folders list keeps working after the original folder is moved or renamed.
+  5: `
+    ALTER TABLE tracks ADD COLUMN import_group TEXT;
   `,
 };
 
@@ -211,6 +217,7 @@ interface TrackDbRow {
   cover_path: string | null;
   is_managed: number;
   is_favorite: number;
+  import_group: string | null;
 }
 
 /** Same key the UI uses to group albums: album + artist, case-insensitive. */
@@ -227,7 +234,7 @@ export function albumKey(album: string, artist: string): string {
 export function getTracks(): TrackRow[] {
   const raw = rows<TrackDbRow>(
     `SELECT id, file_path, file_name, title, artist, album, duration_sec, mime_type,
-            file_size, added_at, cover_path, is_managed, is_favorite
+            file_size, added_at, cover_path, is_managed, is_favorite, import_group
      FROM tracks ORDER BY added_at ASC, rowid ASC`,
   );
   const overrides = new Map(
@@ -271,6 +278,7 @@ export function getTracks(): TrackRow[] {
           : null,
       artSource: override ? 'override' : coverTrack ? 'embedded' : 'none',
       isFavorite: r.is_favorite === 1,
+      importGroup: r.import_group || OTHER_GROUP,
       isManaged: r.is_managed === 1,
       isAvailable: fs.existsSync(r.file_path),
     };
@@ -394,6 +402,28 @@ export interface NewTrack {
   lastModified: number;
   coverPath: string | null;
   coverMimeType: string | null;
+  importGroup?: string;
+}
+
+export const INDIVIDUAL_GROUP = 'Individual imports';
+export const OTHER_GROUP = 'Other imports';
+
+/** Import label for a track already in the library, from where its copy sits under Valor's Music folder. */
+export function groupFromPath(filePath: string, musicRoot: string): string {
+  const rel = path.relative(musicRoot, path.dirname(filePath));
+  if (rel.startsWith('..') || path.isAbsolute(rel)) return OTHER_GROUP;
+  const parts = rel.split(path.sep).filter(Boolean);
+  if (parts.length === 0) return INDIVIDUAL_GROUP;
+  if (parts[0].toLowerCase() === 'spotify') return parts[1] ? `Spotify · ${parts[1]}` : 'Spotify';
+  return parts[0];
+}
+
+/** One-time fill for tracks imported before import groups were stored. Never touches files. */
+export function backfillImportGroups(musicRoot: string): number {
+  const missing = rows<{ id: string; file_path: string }>('SELECT id, file_path FROM tracks WHERE import_group IS NULL');
+  for (const r of missing) exec('UPDATE tracks SET import_group = ? WHERE id = ?', [groupFromPath(r.file_path, musicRoot), r.id]);
+  if (missing.length) persist();
+  return missing.length;
 }
 
 export function insertTrack(t: NewTrack): string {
@@ -402,12 +432,12 @@ export function insertTrack(t: NewTrack): string {
   exec(
     `INSERT INTO tracks (id, source, file_path, file_name, fingerprint, title, artist, album,
        duration_sec, mime_type, file_size, last_modified, added_at, updated_at, cover_path,
-       cover_mime_type, is_available, content_hash, is_managed)
-     VALUES (?, 'imported', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1)`,
+       cover_mime_type, is_available, content_hash, is_managed, import_group)
+     VALUES (?, 'imported', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, ?)`,
     [
       id, t.filePath, t.fileName, `sha256:${t.contentHash}`, t.title, t.artist, t.album,
       Math.round(t.durationSec), t.mimeType, t.fileSize, t.lastModified, now, now,
-      t.coverPath, t.coverMimeType, t.contentHash,
+      t.coverPath, t.coverMimeType, t.contentHash, t.importGroup || OTHER_GROUP,
     ],
   );
   persist();
@@ -521,6 +551,15 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (p.density === 'compact' || p.density === 'comfortable') out.density = p.density;
   if (p.accentColor === null || (typeof p.accentColor === 'string' && /^#[0-9a-f]{6}$/i.test(p.accentColor))) out.accentColor = p.accentColor;
   if (num(p.volume, 0, 1) !== undefined) out.volume = num(p.volume, 0, 1);
+  if (p.equalizer && typeof p.equalizer === 'object') {
+    const e = p.equalizer as Record<string, unknown>;
+    const gains = Array.isArray(e.gains) ? e.gains : [];
+    out.equalizer = {
+      enabled: e.enabled !== false,
+      preset: typeof e.preset === 'string' && /^[a-z]{1,20}$/.test(e.preset) ? e.preset : 'custom',
+      gains: [0, 1, 2, 3, 4, 5].map((i) => Math.round(num(gains[i], -12, 12) ?? 0)),
+    };
+  }
   return out;
 }
 

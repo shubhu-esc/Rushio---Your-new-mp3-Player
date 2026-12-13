@@ -255,3 +255,26 @@ test('Spotify sign-in: PKCE, loopback callback, API paging', async () => {
     tracks: [{ title: 'A', artists: 'X', durationSec: 1, album: 'L' }, { title: 'B', artists: '', durationSec: 0, album: undefined }],
   });
 });
+
+test('v5: import groups for the Folders list, equalizer preference', async () => {
+  const root = path.join(os.tmpdir(), 'Valor', 'Music');
+  const g = (...p) => db.groupFromPath(path.join(root, ...p), root);
+  assert.strictEqual(g('song.mp3'), 'Individual imports');
+  assert.strictEqual(g('Road Trip', 'CD1', 'a.mp3'), 'Road Trip');
+  assert.strictEqual(g('YouTube', 'v.mp3'), 'YouTube');
+  assert.strictEqual(g('Spotify', 'Mix', 's.mp3'), 'Spotify · Mix');
+  assert.strictEqual(g('Spotify', 's.mp3'), 'Spotify');
+  assert.strictEqual(db.groupFromPath(path.join(os.tmpdir(), 'elsewhere', 'x.mp3'), root), 'Other imports');
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'valor-v5-'));
+  await db.initDb(path.join(tmp, 'data'));
+  const base = { fileName: 'a.mp3', title: 'a', artist: 'b', album: 'c', durationSec: 1, mimeType: 'audio/mpeg', fileSize: 1, lastModified: 0, coverPath: null, coverMimeType: null };
+  db.insertTrack({ ...base, filePath: path.join(tmp, 'a.mp3'), contentHash: 'a', importGroup: 'Road Trip' });
+  db.insertTrack({ ...base, filePath: path.join(tmp, 'b.mp3'), contentHash: 'b' });
+  assert.deepStrictEqual(db.getTracks().map((t) => t.importGroup), ['Road Trip', 'Other imports']);
+  assert.strictEqual(db.backfillImportGroups(root), 0); // nothing missing, nothing rewritten
+
+  assert.deepStrictEqual(db.getPreferences().equalizer, { enabled: true, preset: 'flat', gains: [0, 0, 0, 0, 0, 0] });
+  db.setPreferences({ equalizer: { enabled: false, preset: 'rock', gains: [40, -40, 2.4, 'x', 0] } });
+  assert.deepStrictEqual(db.getPreferences().equalizer, { enabled: false, preset: 'rock', gains: [12, -12, 2, 0, 0, 0] });
+});

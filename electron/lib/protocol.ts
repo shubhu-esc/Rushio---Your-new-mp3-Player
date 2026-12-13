@@ -26,7 +26,8 @@ const MIME: Record<string, string> = {
 
 export function registerValorScheme(): void {
   protocol.registerSchemesAsPrivileged([
-    { scheme: 'valor', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+    // corsEnabled + Access-Control-Allow-Origin let Web Audio (the equalizer) process valor:// media.
+    { scheme: 'valor', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
   ]);
 }
 
@@ -64,13 +65,14 @@ async function serveFile(filePath: string, rangeHeader: string | null): Promise<
         'Content-Length': String(end - start + 1),
         'Content-Range': `bytes ${start}-${end}/${size}`,
         'Accept-Ranges': 'bytes',
+        'Access-Control-Allow-Origin': '*',
       },
     });
   }
   const body = Readable.toWeb(fs.createReadStream(filePath)) as ReadableStream;
   return new Response(body, {
     status: 200,
-    headers: { 'Content-Type': type, 'Content-Length': String(size), 'Accept-Ranges': 'bytes' },
+    headers: { 'Content-Type': type, 'Content-Length': String(size), 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' },
   });
 }
 

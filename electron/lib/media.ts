@@ -75,6 +75,8 @@ export interface MetaOverride {
   durationSec?: number;
   coverFile?: string;
   coverMimeType?: string;
+  /** Import source label shown in the Folders list. */
+  group?: string;
 }
 
 export type IngestOutcome =
@@ -168,6 +170,7 @@ export async function ingestAudio(
       lastModified: stat.mtimeMs,
       coverPath,
       coverMimeType,
+      importGroup: override.group,
     });
     return { status: 'imported', id };
   } catch (err) {
