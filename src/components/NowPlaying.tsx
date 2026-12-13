@@ -249,12 +249,18 @@ export function NameDialog({
   title,
   initial,
   confirmLabel,
+  hint,
+  placeholder,
+  maxLength = 120,
   onSubmit,
   onCancel,
 }: {
   title: string;
   initial: string;
   confirmLabel: string;
+  hint?: string;
+  placeholder?: string;
+  maxLength?: number;
   onSubmit: (value: string) => void;
   onCancel: () => void;
 }) {
@@ -274,10 +280,12 @@ export function NameDialog({
         }}
       >
         <h3>{title}</h3>
+        {hint && <p className="name-dialog-hint">{hint}</p>}
         <input
           autoFocus
           value={value}
-          maxLength={120}
+          placeholder={placeholder}
+          maxLength={maxLength}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => e.key === 'Escape' && onCancel()}
           aria-label={title}

@@ -50,6 +50,23 @@ Full audio, video and wallpaper files are never stored in the database or in Ind
 
   Neither action ever touches your original file.
 
+## Add from YouTube (MP3)
+
+**FROM YOUTUBE** (next to Import Folder) saves the audio of one YouTube video as an MP3 and adds it to your library, in the media folder under `Music\YouTube\`.
+
+* Valor does not include a downloader. It uses **yt-dlp** and **ffmpeg** installed on your PC. Install them once, then restart Valor:
+
+  ```powershell
+  winget install yt-dlp.yt-dlp
+  winget install Gyan.FFmpeg
+  ```
+
+  Valor looks for them on `PATH` and in winget's `%LOCALAPPDATA%\Microsoft\WinGet\Links` folder. If they are missing, Valor says so and downloads nothing. Keep yt-dlp current (`winget upgrade yt-dlp.yt-dlp`), because YouTube changes often break older versions.
+* Only single-video links are accepted: `youtube.com/watch?v=…`, `youtu.be/…`, `/shorts/…`, and `m.` and `music.` links. Valor rebuilds a clean link from the video ID, so playlist parameters and anything else in the pasted text are dropped. yt-dlp is started directly, never through a shell, with your yt-dlp config files ignored.
+* The download goes to a private temporary folder, which is deleted afterwards. The MP3 then goes through the normal import: duplicate check, metadata and cover art (the video thumbnail is embedded).
+* Progress is shown in the import bar, and **Cancel** stops yt-dlp and ffmpeg.
+* Only download content you have the right to keep, such as your own uploads, Creative Commons music, or material you have permission to save. Downloading may be against YouTube's Terms of Service.
+
 ## Wallpaper
 
 **Settings → Choose Wallpaper** accepts an image (JPG, PNG, WebP, GIF, AVIF, BMP) or a video (MP4, M4V, WebM, OGV, MOV). The file is copied into `Wallpapers\`. Videos play muted and loop.
@@ -113,6 +130,7 @@ If export isn't possible (Firefox and Safari cannot write folders), use a curren
 
 ## Security design
 
+* Valor itself makes no network requests. The only network use is the optional YouTube download, which yt-dlp performs only when you click Download.
 * The renderer runs with `contextIsolation: true`, `nodeIntegration: false` and `sandbox: true`. It loads only the bundled `dist/index.html`, under a strict Content-Security-Policy. New windows and navigation away from the app are blocked.
 * The preload script exposes a small, typed `window.valorAPI` (see `electron/lib/valor-api-types.ts`). It gives no access to `ipcRenderer`, `fs` or Node.js.
 * The renderer never sends a file path to the main process. Every file and folder is chosen in a native dialog opened by the main process. IPC requests are checked for sender origin, argument type and value range, and preferences are validated field by field.
@@ -129,6 +147,7 @@ electron/lib/db.ts          SQLite (sql.js) schema, migrations, queries, stats
 electron/lib/media.ts       validation, hashing, copying, metadata ingest
 electron/lib/migration.ts   browser-export migration, wallpaper install
 electron/lib/protocol.ts    valor:// media protocol
+electron/lib/youtube.ts     YouTube link validation and yt-dlp runner
 electron/lib/metadataParser.ts  Node port of src/audio/metadataParser.ts
 electron/test/core.test.js  self-checks (npm test)
 src/player/queue.ts         queue, shuffle and repeat logic (tested by src/player/queue.test.ts)

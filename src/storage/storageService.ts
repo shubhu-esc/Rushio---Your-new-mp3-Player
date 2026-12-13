@@ -113,6 +113,8 @@ export const importFiles = (requestId: string, onProgress: (p: ProgressEvent) =>
   withProgress(requestId, onProgress, () => desktop().importFiles(requestId));
 export const importFolder = (requestId: string, onProgress: (p: ProgressEvent) => void) =>
   withProgress(requestId, onProgress, () => desktop().importFolder(requestId));
+export const downloadFromYouTube = (requestId: string, url: string, onProgress: (p: ProgressEvent) => void) =>
+  withProgress(requestId, onProgress, () => desktop().downloadYouTube(requestId, url));
 export const migrateBrowserExport = (requestId: string, onProgress: (p: ProgressEvent) => void) =>
   withProgress(requestId, onProgress, () => desktop().migrateBrowserExport(requestId));
 

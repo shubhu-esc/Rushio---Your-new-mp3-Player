@@ -157,3 +157,25 @@ test('v4: album-level art, overrides, favorites, playlists, player state', async
   assert.ok(db.getTracks().find((t) => t.id === b).lastPlayedAt > 0);
   db.flushDb();
 });
+
+test('YouTube links: only single videos, rebuilt from the ID', () => {
+  const { canonicalYouTubeUrl: c } = require('../dist/lib/youtube.js');
+  const want = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+  for (const ok of [
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    'https://youtu.be/dQw4w9WgXcQ?si=abc',
+    'https://m.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123&index=2',
+    'https://music.youtube.com/watch?v=dQw4w9WgXcQ',
+    'https://www.youtube.com/shorts/dQw4w9WgXcQ',
+    '  https://youtube.com/watch?v=dQw4w9WgXcQ  ',
+  ]) assert.strictEqual(c(ok), want, ok);
+  for (const bad of [
+    'https://evil.com/watch?v=dQw4w9WgXcQ',
+    'https://www.youtube.com.evil.com/watch?v=dQw4w9WgXcQ',
+    'https://www.youtube.com/watch?v=--exec=calc',
+    'https://www.youtube.com/playlist?list=PL123',
+    'file:///C:/Windows/win.ini',
+    'not a url',
+    'https://www.youtube.com/watch?v=short',
+  ]) assert.strictEqual(c(bad), null, bad);
+});

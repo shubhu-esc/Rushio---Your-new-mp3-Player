@@ -192,3 +192,5 @@
 }
 .name-dialog-actions .is-primary { background: var(--accent-primary); color: var(--text-on-accent); border-color: transparent; font-weight: 700; }
 .name-dialog-actions .is-primary:disabled { opacity: 0.45; }
+.name-dialog { width: min(460px, 100%); }
+.name-dialog-hint { margin: 0; font-size: 0.8rem; line-height: 1.45; color: var(--text-secondary); }

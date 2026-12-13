@@ -17,6 +17,7 @@ import {
 import { countOutcome, installWallpaper, readExportManifest, runMigration, type ExportManifest } from './lib/migration';
 import { parseAudioFile } from './lib/metadataParser';
 import { handleValorProtocol, registerValorScheme } from './lib/protocol';
+import { canonicalYouTubeUrl, downloadAudio, findTool, INSTALL_HINT } from './lib/youtube';
 import type { AppInfo, ImportResult, ListeningSegment, WallpaperInfo } from './lib/valor-api-types';
 
 /* ------------------------------------------------------------ locations */
@@ -126,7 +127,9 @@ const str = (v: unknown): string => {
 
 const cancelled = new Set<string>();
 ipcMain.on('valor:cancel', (event, requestId: unknown) => {
-  if (trusted(event) && typeof requestId === 'string') cancelled.add(requestId);
+  if (!trusted(event) || typeof requestId !== 'string') return;
+  cancelled.add(requestId);
+  downloads.get(requestId)?.abort();
 });
 
 function progress(requestId: string, current: number, total: number, fileName: string): void {
@@ -315,6 +318,58 @@ async function regenerateMissingCovers(): Promise<void> {
 
 handle('library:setFavorite', (trackId, favorite) => {
   setFavorite(str(trackId), favorite === true);
+});
+
+/* ------------------------------------------------------- YouTube → MP3 */
+
+const downloads = new Map<string, AbortController>();
+
+handle('library:downloadYouTube', async (requestId, rawUrl) => {
+  const id = str(requestId);
+  const fail = (message: string): ImportResult => ({ imported: 0, duplicates: 0, unsupported: 0, failed: 1, cancelled: false, errors: [message] });
+  const url = typeof rawUrl === 'string' && rawUrl.length <= 2000 ? canonicalYouTubeUrl(rawUrl) : null;
+  if (!url) return fail('That is not a YouTube video link. Paste a link like https://www.youtube.com/watch?v=… or https://youtu.be/…');
+  const ytDlp = findTool('yt-dlp');
+  const ffmpeg = findTool('ffmpeg');
+  if (!ytDlp || !ffmpeg) return fail(`YouTube download needs ${!ytDlp ? 'yt-dlp' : ''}${!ytDlp && !ffmpeg ? ' and ' : ''}${!ffmpeg ? 'ffmpeg' : ''}, which Valor does not include. ${INSTALL_HINT}`);
+  const destDir = path.join(musicDir(), 'YouTube');
+  try {
+    await ensureWritable(destDir);
+  } catch (err) {
+    return fail(`Valor's media folder is not writable: ${(err as Error).message}`);
+  }
+
+  // Download into a private temp folder, then import the MP3 like any other file.
+  const tmp = path.join(dataDir, 'downloads', crypto.randomUUID());
+  await fs.promises.mkdir(tmp, { recursive: true });
+  const controller = new AbortController();
+  downloads.set(id, controller);
+  const result: ImportResult = { imported: 0, duplicates: 0, unsupported: 0, failed: 0, cancelled: false, errors: [] };
+  try {
+    progress(id, 0, 100, 'Starting download…');
+    const file = await downloadAudio({
+      url,
+      outDir: tmp,
+      ytDlp,
+      ffmpeg,
+      signal: controller.signal,
+      onProgress: (pct, title) => progress(id, Math.round(pct), 100, title),
+    });
+    progress(id, 100, 100, 'Converting and adding to library…');
+    countOutcome(result, await ingestAudio(file, destDir, coverCacheDir));
+  } catch (err) {
+    if (controller.signal.aborted) result.cancelled = true;
+    else {
+      result.failed = 1;
+      const e = err as NodeJS.ErrnoException;
+      result.errors.push(e.code === 'ENOENT' ? `yt-dlp could not be started. ${INSTALL_HINT}` : `Download failed: ${e.message}`);
+    }
+  } finally {
+    downloads.delete(id);
+    cancelled.delete(id);
+    await fs.promises.rm(tmp, { recursive: true, force: true }).catch(() => {});
+  }
+  return result;
 });
 
 /* ---------------------------------------------------------------- artwork */

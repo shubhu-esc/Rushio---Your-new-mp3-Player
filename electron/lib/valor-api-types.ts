@@ -153,6 +153,8 @@ export interface ValorAPI {
   importFiles: (requestId: string) => Promise<ImportResult | null>;
   /** Opens a folder dialog and imports the folder recursively. Null when cancelled. */
   importFolder: (requestId: string) => Promise<ImportResult | null>;
+  /** Downloads one YouTube video as MP3 with the user's yt-dlp + ffmpeg and imports it. Cancel with cancelOperation. */
+  downloadYouTube: (requestId: string, url: string) => Promise<ImportResult>;
   cancelOperation: (requestId: string) => void;
   /** Asks for confirmation in a native dialog, then removes the entry (and optionally Valor's copy). */
   removeTrack: (id: string) => Promise<RemoveTrackResult>;

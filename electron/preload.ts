@@ -9,6 +9,7 @@ const api: ValorAPI = {
   getTracks: () => ipcRenderer.invoke('library:getTracks'),
   importFiles: (requestId) => ipcRenderer.invoke('library:importFiles', requestId),
   importFolder: (requestId) => ipcRenderer.invoke('library:importFolder', requestId),
+  downloadYouTube: (requestId, url) => ipcRenderer.invoke('library:downloadYouTube', requestId, url),
   cancelOperation: (requestId) => ipcRenderer.send('valor:cancel', requestId),
   removeTrack: (id) => ipcRenderer.invoke('library:removeTrack', id),
   relinkTrack: (id) => ipcRenderer.invoke('library:relinkTrack', id),

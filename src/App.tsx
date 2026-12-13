@@ -70,6 +70,7 @@ import {
   chooseDesktopWallpaper,
   importFiles as serviceImportFiles,
   importFolder as serviceImportFolder,
+  downloadFromYouTube,
   cancelOperation as serviceCancelImport,
   removeLibraryTrack,
   relinkTrack,
@@ -229,6 +230,8 @@ interface ImportProgressState {
   current: number;
   total: number;
   fileName: string;
+  /** Single download: show a percentage instead of "n of m". */
+  percentOnly?: boolean;
 }
 
 interface StatusBanner {
@@ -276,6 +279,9 @@ interface NameDialogState {
   title: string;
   initial: string;
   confirmLabel: string;
+  hint?: string;
+  placeholder?: string;
+  maxLength?: number;
   onSubmit: (name: string) => void;
 }
 
@@ -1488,6 +1494,50 @@ export function App() {
     });
   };
 
+  const handleYouTubeDownload = async (url: string) => {
+    const requestId = nextRequestId('yt');
+    setImportRequestId(requestId);
+    setImportProgress({ current: 0, total: 100, fileName: 'Starting download…', percentOnly: true });
+    let summary: ImportResult;
+    try {
+      summary = await downloadFromYouTube(requestId, url, (p) =>
+        setImportProgress({ current: p.current, total: p.total, fileName: p.fileName, percentOnly: true }),
+      );
+    } catch (err) {
+      summary = { imported: 0, duplicates: 0, unsupported: 0, failed: 1, cancelled: false, errors: [errText(err)] };
+    } finally {
+      setImportProgress(null);
+      setImportRequestId(null);
+    }
+    await refreshLibrary();
+    if (summary.imported > 0) {
+      setActiveNav('songs');
+      setSelectedAlbumFilter(null);
+      setSelectedArtistFilter(null);
+      setSongFilter('recent-added');
+    }
+    setStatusBanner(
+      summary.cancelled
+        ? { tone: 'info', message: 'YouTube download cancelled. Nothing was added.' }
+        : summary.failed > 0
+          ? { tone: 'error', message: summary.errors[0] ?? 'YouTube download failed.' }
+          : summary.duplicates > 0
+            ? { tone: 'info', message: 'That song is already in your library (same audio), so it was not added again.' }
+            : { tone: 'info', message: "Downloaded as MP3 and added to your library (Valor's media folder, Music\\YouTube)." },
+    );
+  };
+
+  const handleOpenYouTubeDialog = () =>
+    setNameDialog({
+      title: 'Add from YouTube (MP3)',
+      initial: '',
+      confirmLabel: 'Download',
+      maxLength: 2000,
+      placeholder: 'https://www.youtube.com/watch?v=…',
+      hint: 'Paste a link to one video. Valor saves its audio as MP3 using yt-dlp and ffmpeg installed on this PC. Only download content you have the right to keep, such as your own uploads or Creative Commons music. Downloading may be against YouTube’s Terms of Service.',
+      onSubmit: (url) => void handleYouTubeDownload(url),
+    });
+
   const stopIfActive = (trackId: string) => {
     if (selectedTrackId !== trackId) return;
     const audio = audioRef.current;
@@ -2366,6 +2416,17 @@ export function App() {
             >
               IMPORT FOLDER
             </button>
+            {isElectronApp && (
+              <button
+                type="button"
+                className="import-btn"
+                disabled={Boolean(importProgress)}
+                onClick={handleOpenYouTubeDialog}
+                title="Download one YouTube video's audio as MP3 (needs yt-dlp and ffmpeg)"
+              >
+                FROM YOUTUBE
+              </button>
+            )}
           </div>
         </section>
 
@@ -2374,9 +2435,11 @@ export function App() {
           <div className="import-progress-banner" role="status" aria-live="polite">
             <div className="import-progress-top">
               <span>
-                {importProgress.total > 0
-                  ? `Importing ${importProgress.current} of ${importProgress.total}: `
-                  : ''}
+                {importProgress.percentOnly
+                  ? 'Downloading: '
+                  : importProgress.total > 0
+                    ? `Importing ${importProgress.current} of ${importProgress.total}: `
+                    : ''}
                 <strong>{importProgress.fileName}</strong>
               </span>
               <span>
@@ -2888,6 +2951,9 @@ export function App() {
           title={nameDialog.title}
           initial={nameDialog.initial}
           confirmLabel={nameDialog.confirmLabel}
+          hint={nameDialog.hint}
+          placeholder={nameDialog.placeholder}
+          maxLength={nameDialog.maxLength}
           onCancel={() => setNameDialog(null)}
           onSubmit={(name) => {
             setNameDialog(null);
