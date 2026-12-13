@@ -1,0 +1,168 @@
+/* Theme & Design Tokens
+ * Structured with CSS custom properties so additional themes can be dropped in
+ * by setting [data-theme="<id>"] on the root container.
+ */
+
+:root,
+[data-theme='koi-amber'] {
+  /* Koi pond backdrop */
+  --pond-deep: #0b1109;
+  --pond-mid: #1a2414;
+  --pond-warm: #3d3417;
+  --pond-glow: rgba(196, 134, 48, 0.2);
+  --pond-scrim: rgba(7, 10, 6, 0.54);
+
+  /* Koi fish palette (for canvas & SVG fallback) */
+  --koi-orange: #e36c24;
+  --koi-gold: #df9a36;
+  --koi-cream: #efe6d4;
+  --koi-ink: #1e2421;
+
+  /* Translucent glass surfaces */
+  --surface-glass: rgba(19, 17, 14, 0.64);
+  --surface-glass-strong: rgba(16, 15, 12, 0.82);
+  --surface-glass-hover: rgba(34, 30, 23, 0.78);
+  --surface-card: rgba(24, 21, 16, 0.56);
+  --surface-card-active: rgba(36, 30, 20, 0.78);
+  --surface-pill: rgba(18, 16, 13, 0.72);
+  --surface-input: rgba(14, 13, 10, 0.68);
+  --surface-player: rgba(15, 14, 11, 0.92);
+  --surface-modal: rgba(18, 17, 14, 0.94);
+
+  /* Borders & highlights */
+  --border-subtle: rgba(255, 245, 224, 0.12);
+  --border-strong: rgba(255, 245, 224, 0.22);
+  --border-accent: rgba(240, 154, 62, 0.65);
+
+  /* Readable typography */
+  --text-primary: #f7f4ec;
+  --text-secondary: #d2cbbd;
+  --text-muted: #9e9686;
+  --text-on-accent: #18120a;
+
+  /* Brand & interactive accents */
+  --accent-primary: #eb9338;
+  --accent-bright: #f5aa52;
+  --accent-gradient: linear-gradient(135deg, #f5ab52 0%, #df7e26 100%);
+  --accent-glow: rgba(235, 147, 56, 0.34);
+  --accent-custom: var(--accent-primary);
+
+  /* Appearance overrides (set via JS from settings) */
+  --panel-opacity: 1;
+  --wallpaper-dimming: 0.5;
+
+  /* Signature vinyl record colors */
+  --vinyl-body: #ef0d0d;
+  --vinyl-body-dark: #9f0606;
+  --vinyl-label: #f4f2ee;
+  --vinyl-ink: #111111;
+
+  /* Elevation & blur */
+  --blur-panel: 18px;
+  --shadow-panel: 0 18px 44px rgba(0, 0, 0, 0.48);
+  --shadow-floating: 0 22px 52px rgba(0, 0, 0, 0.62);
+
+  /* Radii & typography */
+  --radius-card: 18px;
+  --radius-pill: 999px;
+  --radius-panel: 22px;
+  --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-display: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
+}
+
+[data-theme='deep-moss'] {
+  --pond-deep: #061012;
+  --pond-mid: #0f2526;
+  --pond-warm: #1c3a32;
+  --pond-glow: rgba(68, 178, 148, 0.18);
+  --pond-scrim: rgba(5, 12, 13, 0.56);
+
+  --koi-orange: #4cd4b0;
+  --koi-gold: #9be0b8;
+  --koi-cream: #e3f4ef;
+  --koi-ink: #102022;
+
+  --surface-glass: rgba(10, 21, 22, 0.68);
+  --surface-glass-strong: rgba(8, 18, 19, 0.85);
+  --surface-glass-hover: rgba(18, 36, 37, 0.8);
+  --surface-card: rgba(12, 26, 27, 0.58);
+  --surface-card-active: rgba(20, 42, 43, 0.8);
+  --surface-pill: rgba(10, 20, 21, 0.75);
+  --surface-input: rgba(8, 16, 17, 0.72);
+  --surface-player: rgba(9, 19, 20, 0.88);
+  --surface-modal: rgba(9, 19, 20, 0.95);
+
+  --border-subtle: rgba(215, 248, 240, 0.13);
+  --border-strong: rgba(215, 248, 240, 0.24);
+  --border-accent: rgba(92, 214, 178, 0.65);
+
+  --text-primary: #eef7f4;
+  --text-secondary: #bdd2cc;
+  --text-muted: #84a29b;
+  --text-on-accent: #071915;
+
+  --accent-primary: #5cd6b2;
+  --accent-bright: #7ee4c5;
+  --accent-gradient: linear-gradient(135deg, #76e3c2 0%, #33b58e 100%);
+  --accent-glow: rgba(92, 214, 178, 0.3);
+
+  --vinyl-body: #d93829;
+  --vinyl-body-dark: #8b1b12;
+}
+
+[data-theme='crimson-slate'] {
+  --pond-deep: #0b0b0f;
+  --pond-mid: #1a1822;
+  --pond-warm: #361e24;
+  --pond-glow: rgba(224, 62, 62, 0.16);
+  --pond-scrim: rgba(7, 7, 10, 0.6);
+
+  --koi-orange: #eb4d4b;
+  --koi-gold: #f0932b;
+  --koi-cream: #f5eff0;
+  --koi-ink: #1a1921;
+
+  --surface-glass: rgba(18, 17, 22, 0.68);
+  --surface-glass-strong: rgba(14, 13, 18, 0.86);
+  --surface-glass-hover: rgba(31, 29, 38, 0.8);
+  --surface-card: rgba(22, 20, 27, 0.6);
+  --surface-card-active: rgba(38, 28, 34, 0.82);
+  --surface-pill: rgba(17, 16, 21, 0.76);
+  --surface-input: rgba(13, 12, 16, 0.72);
+  --surface-player: rgba(16, 15, 20, 0.88);
+  --surface-modal: rgba(16, 15, 20, 0.95);
+
+  --border-subtle: rgba(248, 238, 240, 0.13);
+  --border-strong: rgba(248, 238, 240, 0.24);
+  --border-accent: rgba(240, 82, 82, 0.68);
+
+  --text-primary: #f6f2f4;
+  --text-secondary: #cdc5ca;
+  --text-muted: #988e94;
+  --text-on-accent: #1d090a;
+
+  --accent-primary: #f25c54;
+  --accent-bright: #ff7b74;
+  --accent-gradient: linear-gradient(135deg, #ff7870 0%, #d43b33 100%);
+  --accent-glow: rgba(242, 92, 84, 0.32);
+
+  --vinyl-body: #f01818;
+  --vinyl-body-dark: #9c0707;
+}
+
+/* Optional High-Contrast Boost for readability on top of translucent surfaces */
+[data-contrast='high'] {
+  --pond-scrim: rgba(5, 6, 4, 0.74);
+  --surface-glass: rgba(13, 12, 10, 0.86);
+  --surface-glass-strong: rgba(10, 9, 8, 0.95);
+  --surface-card: rgba(15, 14, 11, 0.84);
+  --surface-pill: rgba(12, 11, 9, 0.9);
+  --surface-input: rgba(10, 9, 8, 0.9);
+  --surface-player: rgba(11, 10, 8, 0.95);
+  --border-subtle: rgba(255, 250, 238, 0.22);
+  --border-strong: rgba(255, 250, 238, 0.36);
+  --text-primary: #ffffff;
+  --text-secondary: #e7e1d5;
+  --text-muted: #bfb7a8;
+}

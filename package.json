@@ -1,0 +1,59 @@
+{
+  "name": "valor-player",
+  "productName": "Valor",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Valor - personal, local-first desktop music player",
+  "type": "module",
+  "main": "electron/dist/main.js",
+  "scripts": {
+    "dev": "vite",
+    "electron": "electron .",
+    "electron:build": "tsc -p electron/tsconfig.json",
+    "build": "tsc -b && vite build && tsc -p electron/tsconfig.json",
+    "lint": "oxlint",
+    "preview": "vite preview",
+    "package": "electron-builder build --win --publish never"
+  },
+  "dependencies": {
+    "electron": "^45.7.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sql.js": "^1.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron-builder": "^26.18.0",
+    "oxlint": "^1.94.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0"
+  },
+  "build": {
+    "productName": "Valor",
+    "appId": "com.valor.player",
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "directories": {
+      "app": ".",
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "electron/dist/**",
+      "node_modules/**"
+    ],
+    "extraFiles": [
+      {
+        "from": "public/favicon.svg",
+        "to": "public/favicon.svg"
+      }
+    ]
+  }
+}

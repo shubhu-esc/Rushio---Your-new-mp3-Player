@@ -1,0 +1,47 @@
+.pond-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background-color: var(--pond-deep);
+}
+
+.pond-base-gradient {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 64% 24%, var(--pond-glow) 0%, transparent 48%),
+    radial-gradient(circle at 22% 78%, rgba(62, 74, 34, 0.28) 0%, transparent 52%),
+    linear-gradient(155deg, var(--pond-warm) 0%, var(--pond-mid) 46%, var(--pond-deep) 100%);
+}
+
+.pond-canvas,
+.pond-still-svg,
+.pond-custom-media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.pond-custom-media {
+  object-fit: cover;
+  opacity: 0.85;
+  filter: saturate(0.95) brightness(0.84);
+}
+
+.pond-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 52% 45%, transparent 25%, rgba(4, 6, 4, 0.58) 100%),
+    linear-gradient(180deg, rgba(6, 9, 5, 0.28) 0%, var(--pond-scrim) 100%);
+}
+
+.pond-scrim.has-custom-wallpaper {
+  background:
+    radial-gradient(circle at 52% 45%, rgba(6, 8, 6, 0.22) 15%, rgba(4, 6, 4, 0.68) 100%),
+    linear-gradient(180deg, rgba(6, 9, 5, 0.36) 0%, var(--pond-scrim) 100%);
+}
