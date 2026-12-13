@@ -33,12 +33,22 @@ export function canonicalYouTubeUrl(input: string): string | null {
   return id && ID.test(id) ? `https://www.youtube.com/watch?v=${id}` : null;
 }
 
-/** Finds an executable on PATH or in winget's shim folder (PATH of a running app may predate the install). */
+/** Finds an executable on PATH or in winget's folders (a running app's PATH may predate the install). */
 export function findTool(name: string): string | null {
-  const dirs = [
-    ...(process.env.PATH ?? '').split(path.delimiter),
-    path.join(process.env.LOCALAPPDATA ?? '', 'Microsoft', 'WinGet', 'Links'),
-  ].filter(Boolean);
+  const winget = path.join(process.env.LOCALAPPDATA ?? '', 'Microsoft', 'WinGet');
+  const packages = path.join(winget, 'Packages');
+  const packageDirs: string[] = [];
+  try {
+    // winget unpacks portable tools here, e.g. Packages\Gyan.FFmpeg_…\ffmpeg-9.1-full_build\bin
+    for (const pkg of fs.readdirSync(packages)) {
+      const dir = path.join(packages, pkg);
+      packageDirs.push(dir);
+      for (const sub of fs.readdirSync(dir)) packageDirs.push(path.join(dir, sub, 'bin'));
+    }
+  } catch {
+    // no winget packages
+  }
+  const dirs = [...(process.env.PATH ?? '').split(path.delimiter), path.join(winget, 'Links'), ...packageDirs].filter(Boolean);
   for (const dir of dirs) {
     const file = path.join(dir, `${name}.exe`);
     if (fs.existsSync(file)) return file;
@@ -54,6 +64,8 @@ export interface DownloadOptions {
   outDir: string;
   ytDlp: string;
   ffmpeg: string;
+  /** Optional Node.js for YouTube's JS challenges; without it some formats may be missing. */
+  jsRuntime?: string | null;
   signal: AbortSignal;
   onProgress: (percent: number, title: string) => void;
 }
@@ -65,6 +77,10 @@ export function downloadAudio(opts: DownloadOptions): Promise<string> {
       '--ignore-config',
       '--no-playlist',
       '--newline',
+      // Some networks have a broken IPv6 route to YouTube, which makes yt-dlp hang.
+      '--force-ipv4',
+      '--socket-timeout', '30',
+      ...(opts.jsRuntime ? ['--js-runtimes', `node:${opts.jsRuntime}`] : []),
       '--progress',
       '--extract-audio',
       '--audio-format', 'mp3',

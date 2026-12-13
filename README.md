@@ -61,7 +61,7 @@ Full audio, video and wallpaper files are never stored in the database or in Ind
   winget install Gyan.FFmpeg
   ```
 
-  Valor looks for them on `PATH` and in winget's `%LOCALAPPDATA%\Microsoft\WinGet\Links` folder. If they are missing, Valor says so and downloads nothing. Keep yt-dlp current (`winget upgrade yt-dlp.yt-dlp`), because YouTube changes often break older versions.
+  Valor looks for them on `PATH` and in winget's `%LOCALAPPDATA%\Microsoft\WinGet` folders, so a restart is not needed after installing. If Node.js is installed, Valor lets yt-dlp use it for YouTube's JavaScript checks. Without it, audio still downloads, but some formats may be missing. Downloads use IPv4 with a 30-second network timeout, because some networks' IPv6 routes to YouTube make yt-dlp hang. If they are missing, Valor says so and downloads nothing. Keep yt-dlp current (`winget upgrade yt-dlp.yt-dlp`), because YouTube changes often break older versions.
 * Only single-video links are accepted: `youtube.com/watch?v=…`, `youtu.be/…`, `/shorts/…`, and `m.` and `music.` links. Valor rebuilds a clean link from the video ID, so playlist parameters and anything else in the pasted text are dropped. yt-dlp is started directly, never through a shell, with your yt-dlp config files ignored.
 * The download goes to a private temporary folder, which is deleted afterwards. The MP3 then goes through the normal import: duplicate check, metadata and cover art (the video thumbnail is embedded).
 * Progress is shown in the import bar, and **Cancel** stops yt-dlp and ffmpeg.

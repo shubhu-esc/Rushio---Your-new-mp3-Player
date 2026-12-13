@@ -352,6 +352,7 @@ handle('library:downloadYouTube', async (requestId, rawUrl) => {
       outDir: tmp,
       ytDlp,
       ffmpeg,
+      jsRuntime: findTool('node'),
       signal: controller.signal,
       onProgress: (pct, title) => progress(id, Math.round(pct), 100, title),
     });
