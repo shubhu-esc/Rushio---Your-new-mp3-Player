@@ -111,11 +111,17 @@ function setLimiterParams(l: DynamicsCompressorNode, on: boolean): void {
   l.release.value = 0.15;
 }
 
+/**
+ * The Web Audio compressor adds automatic make-up gain: (1 / gain at 0 dBFS)^0.6. With threshold -1 dB
+ * and ratio 20 that is 0.95 dB × 0.6 = +0.57 dB, which leveling takes back so levels match the tags.
+ */
+export const LIMITER_MAKEUP_DB = 0.57;
+
 /** Volume leveling: the current track's gain in dB, with the safety limiter on while leveling is used. */
 export function setTrackLevel(audio: HTMLAudioElement, db: number, limiterOn: boolean): boolean {
   const g = graphFor(audio);
   if (!g) return false;
-  g.level.gain.setTargetAtTime(10 ** (db / 20), g.ctx.currentTime, 0.03);
+  g.level.gain.setTargetAtTime(10 ** ((db - (limiterOn ? LIMITER_MAKEUP_DB : 0)) / 20), g.ctx.currentTime, 0.03);
   setLimiterParams(g.limiter, limiterOn);
   return true;
 }

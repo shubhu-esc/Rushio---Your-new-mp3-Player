@@ -359,3 +359,35 @@ test('m3u8: parse, match and build; per-track gain validation; v7 prefs', async 
   assert.strictEqual(db.getTracks()[0].gainDb, null);
   assert.throws(() => db.sanitizeEdits({ gainDb: 9 }), /between -12 and \+6/);
 });
+
+test('tags: M4A with moov after the audio, Ogg Vorbis comments; m3u ambiguous file names', async () => {
+  const { parseAudioFile } = require('../dist/lib/metadataParser.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'valor-tags-'));
+  const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
+  const atom = (type, ...payload) => { const body = Buffer.concat(payload); return Buffer.concat([u32(body.length + 8), Buffer.from(type, 'latin1'), body]); };
+  // ffmpeg's default layout: ftyp, a large mdat, then moov (tags + duration) past the first 4 MB.
+  const mvhd = Buffer.alloc(100); mvhd.writeUInt32BE(1000, 12); mvhd.writeUInt32BE(330000, 16);
+  const ilst = atom('ilst', atom('\xa9nam', atom('data', Buffer.alloc(8), Buffer.from('Late Tags'))), atom('\xa9ART', atom('data', Buffer.alloc(8), Buffer.from('Moov Band'))));
+  const m4a = Buffer.concat([atom('ftyp', Buffer.from('M4A \0\0\0\0')), atom('mdat', Buffer.alloc(5 * 1024 * 1024)), atom('moov', atom('mvhd', mvhd), atom('udta', atom('meta', Buffer.alloc(4), ilst)))]);
+  fs.writeFileSync(path.join(tmp, 'late.m4a'), m4a);
+  const m = await parseAudioFile(path.join(tmp, 'late.m4a'), 'late.m4a', m4a.length);
+  assert.deepStrictEqual([m.title, m.artist, m.durationSec], ['Late Tags', 'Moov Band', 330]);
+
+  // One Ogg page holding a Vorbis comment packet.
+  const le = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
+  const entries = ['TITLE=Ogg Song', 'ARTIST=Ogg Band', 'REPLAYGAIN_TRACK_GAIN=-3.10 dB'].map((e) => Buffer.concat([le(Buffer.byteLength(e)), Buffer.from(e)]));
+  const packet = Buffer.concat([Buffer.from('\x03vorbis', 'latin1'), le(4), Buffer.from('test'), le(entries.length), ...entries, Buffer.from([1])]);
+  const page = Buffer.concat([Buffer.from('OggS'), Buffer.alloc(22), Buffer.from([1, packet.length]), packet]);
+  fs.writeFileSync(path.join(tmp, 's.ogg'), page);
+  const o = await parseAudioFile(path.join(tmp, 's.ogg'), 's.ogg', page.length);
+  assert.deepStrictEqual([o.title, o.artist, o.replayGainDb], ['Ogg Song', 'Ogg Band', -3.1]);
+
+  // Two songs share a file name: a playlist entry naming it elsewhere must not pick one of them.
+  const { parseM3u, matchEntries } = require('../dist/lib/m3u.js');
+  const lib = [
+    { id: 'x', filePath: path.join(tmp, 'A', 'Track01.mp3'), fileName: 'Track01.mp3', title: 'One', artist: 'A', durationSec: 1 },
+    { id: 'y', filePath: path.join(tmp, 'B', 'Track01.mp3'), fileName: 'Track01.mp3', title: 'Uno', artist: 'B', durationSec: 1 },
+  ];
+  const r = matchEntries(parseM3u(`D:\\CD\\Track01.mp3\n${lib[1].filePath}\n#EXTINF:1,A - One\nD:\\CD\\Track01.mp3\n`), tmp, lib);
+  assert.deepStrictEqual(r, { ids: ['y', 'x'], unmatched: ['D:\\CD\\Track01.mp3'] });
+});

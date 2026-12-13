@@ -126,7 +126,7 @@ The top of the main screen shows **Folders** and the **Equalizer** side by side.
 
 Both are in **Settings → Playback** and are off by default.
 
-* **Volume leveling** plays songs at a similar loudness. It uses the ReplayGain track gain in the file's tags (MP3 ID3 `TXXX`, FLAC/Vorbis comments, M4A freeform tags), never boosting a song past its tagged peak. Songs without tags can get a per-song **Volume adjustment** (−12 to +6 dB) in **⋯ → Track details…**, with **Reset**. A limiter just under full scale prevents clipping while leveling is on. Audio files are never changed. The equalizer and volume slider work as before.
+* **Volume leveling** plays songs at a similar loudness. It uses the ReplayGain track gain in the file's tags (MP3 ID3 `TXXX`, FLAC, Ogg Vorbis and Opus comments, M4A freeform tags), never boosting a song past its tagged peak. Songs without tags can get a per-song **Volume adjustment** (−12 to +6 dB) in **⋯ → Track details…**, with **Reset**. A limiter just under full scale prevents clipping while leveling is on. Audio files are never changed. The equalizer and volume slider work as before.
 * **Crossfade** (2, 4 or 6 s) blends the end of a song into the next when the song changes by itself. Pausing, seeking, Next/Previous and picking another song never crossfade, and stop a crossfade in progress. There is no crossfade at the end of the queue, with *repeat one*, or when the sleep timer is set to stop after the current song. Each song keeps its own leveling through the fade.
 
 ### Window and tray

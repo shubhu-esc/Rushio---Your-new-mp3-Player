@@ -58,12 +58,12 @@ function entryPath(location: string, baseDir: string): string | null {
  */
 export function matchEntries(entries: M3uEntry[], baseDir: string, tracks: M3uTrack[]): { ids: string[]; unmatched: string[] } {
   const byPath = new Map<string, string>();
-  const byName = new Map<string, string>();
+  const byName = new Map<string, string[]>();
   const byDisplay = new Map<string, string>();
   const byTitle = new Map<string, string[]>();
   for (const t of tracks) {
     byPath.set(norm(t.filePath), t.id);
-    if (!byName.has(t.fileName.toLowerCase())) byName.set(t.fileName.toLowerCase(), t.id);
+    byName.set(t.fileName.toLowerCase(), [...(byName.get(t.fileName.toLowerCase()) ?? []), t.id]);
     byDisplay.set(key(`${t.artist} - ${t.title}`), t.id);
     byTitle.set(key(t.title), [...(byTitle.get(key(t.title)) ?? []), t.id]);
   }
@@ -72,11 +72,12 @@ export function matchEntries(entries: M3uEntry[], baseDir: string, tracks: M3uTr
   for (const e of entries) {
     const p = entryPath(e.location, baseDir);
     const titleHits = e.display ? byTitle.get(key(e.display)) : undefined;
+    const nameHits = p ? byName.get(path.basename(p).toLowerCase()) : undefined;
     const id =
       (p && byPath.get(norm(p))) ||
-      (p && byName.get(path.basename(p).toLowerCase())) ||
+      (nameHits?.length === 1 ? nameHits[0] : undefined) || // a file name shared by several songs is ambiguous
       (e.display && byDisplay.get(key(e.display))) ||
-      (titleHits?.length === 1 ? titleHits[0] : undefined); // a title shared by several songs is ambiguous
+      (titleHits?.length === 1 ? titleHits[0] : undefined);
     if (id) ids.push(id);
     else unmatched.push(e.display ? `${e.display} (${e.location})` : e.location);
   }

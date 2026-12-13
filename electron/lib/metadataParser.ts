@@ -303,6 +303,71 @@ function parseId3v1(tail: Uint8Array, acc: TagAccumulator): void {
   if (!acc.album && cleanText(album)) acc.album = cleanText(album);
 }
 
+/** A Vorbis comment list (vendor string, then KEY=value entries), as used by FLAC, Ogg Vorbis and Opus. */
+function parseVorbisComments(block: Uint8Array, acc: TagAccumulator): void {
+  if (block.length < 8) return;
+  const view = new DataView(block.buffer, block.byteOffset, block.byteLength);
+  let pos = 4 + view.getUint32(0, true);
+  if (pos + 4 > block.length) return;
+  const count = view.getUint32(pos, true);
+  pos += 4;
+  const utf8 = new TextDecoder('utf-8');
+  for (let i = 0; i < count && pos + 4 <= block.length; i += 1) {
+    const itemLen = view.getUint32(pos, true);
+    pos += 4;
+    if (pos + itemLen > block.length) break;
+    const entry = utf8.decode(block.subarray(pos, pos + itemLen));
+    pos += itemLen;
+    const eq = entry.indexOf('=');
+    if (eq <= 0) continue;
+    const key = entry.slice(0, eq).toUpperCase();
+    const val = cleanText(entry.slice(eq + 1));
+    if (key === 'TITLE' && !acc.title) acc.title = val;
+    else if (key === 'ARTIST' && !acc.artist) acc.artist = val;
+    else if (key === 'ALBUM' && !acc.album) acc.album = val;
+    else if (key === 'DATE' || key === 'YEAR') addExtra(acc, 'year', val);
+    else if (key === 'GENRE') addExtra(acc, 'genre', val);
+    else if (key === 'TRACKNUMBER') addExtra(acc, 'trackNo', val);
+    else if (key.startsWith('REPLAYGAIN_')) addReplayGain(acc, key, val);
+  }
+}
+
+/** Ogg Vorbis / Opus: joins the first pages' data and reads the comment packet ("\x03vorbis" or "OpusTags"). */
+function parseOgg(buffer: Uint8Array, acc: TagAccumulator): void {
+  const parts: Uint8Array[] = [];
+  let pos = 0;
+  while (pos + 27 <= buffer.length && parts.length < 64) {
+    if (buffer[pos] !== 0x4f || buffer[pos + 1] !== 0x67 || buffer[pos + 2] !== 0x67 || buffer[pos + 3] !== 0x53) break; // "OggS"
+    const segments = buffer[pos + 26];
+    const dataStart = pos + 27 + segments;
+    if (dataStart > buffer.length) break;
+    let len = 0;
+    for (let i = 0; i < segments; i += 1) len += buffer[pos + 27 + i];
+    parts.push(buffer.subarray(dataStart, Math.min(dataStart + len, buffer.length)));
+    pos = dataStart + len;
+  }
+  const data = Buffer.concat(parts);
+  for (const [magic, skip] of [['\x03vorbis', 7], ['OpusTags', 8]] as const) {
+    const at = data.indexOf(magic, 0, 'latin1');
+    if (at >= 0) return parseVorbisComments(data.subarray(at + skip), acc);
+  }
+}
+
+/** The top-level moov atom (tags, cover, duration), wherever it sits; many encoders write it after the audio. */
+function readMp4Moov(filePath: string, fileSize: number): Buffer | null {
+  let pos = 0;
+  while (pos + 8 <= fileSize) {
+    const h = readFilePart(filePath, pos, Math.min(pos + 16, fileSize));
+    let size = readUint32BE(h, 0);
+    if (size === 1 && h.length >= 16) size = Number(h.readBigUInt64BE(8)); // 64-bit size
+    else if (size === 0) size = fileSize - pos; // runs to the end of the file
+    if (size < 8 || pos + size > fileSize) return null;
+    if (h.toString('latin1', 4, 8) === 'moov') return size <= 32 * 1024 * 1024 ? readFilePart(filePath, pos, pos + size) : null;
+    pos += size;
+  }
+  return null;
+}
+
 function parseFlac(buffer: Uint8Array, acc: TagAccumulator): void {
   if (
     buffer.length < 8 ||
@@ -326,35 +391,8 @@ function parseFlac(buffer: Uint8Array, acc: TagAccumulator): void {
     const block = buffer.subarray(offset, offset + length);
     offset += length;
 
-    if (blockType === 4 && block.length >= 8) {
-      // VORBIS_COMMENT
-      const view = new DataView(block.buffer, block.byteOffset, block.byteLength);
-      const vendorLen = view.getUint32(0, true);
-      let pos = 4 + vendorLen;
-      if (pos + 4 <= block.length) {
-        const count = view.getUint32(pos, true);
-        pos += 4;
-        const utf8 = new TextDecoder('utf-8');
-        for (let i = 0; i < count && pos + 4 <= block.length; i += 1) {
-          const itemLen = view.getUint32(pos, true);
-          pos += 4;
-          if (pos + itemLen > block.length) break;
-          const entry = utf8.decode(block.subarray(pos, pos + itemLen));
-          pos += itemLen;
-          const eq = entry.indexOf('=');
-          if (eq > 0) {
-            const key = entry.slice(0, eq).toUpperCase();
-            const val = cleanText(entry.slice(eq + 1));
-            if (key === 'TITLE' && !acc.title) acc.title = val;
-            else if (key === 'ARTIST' && !acc.artist) acc.artist = val;
-            else if (key === 'ALBUM' && !acc.album) acc.album = val;
-            else if (key === 'DATE' || key === 'YEAR') addExtra(acc, 'year', val);
-            else if (key === 'GENRE') addExtra(acc, 'genre', val);
-            else if (key === 'TRACKNUMBER') addExtra(acc, 'trackNo', val);
-            else if (key.startsWith('REPLAYGAIN_')) addReplayGain(acc, key, val);
-          }
-        }
-      }
+    if (blockType === 4) {
+      parseVorbisComments(block, acc);
     } else if (blockType === 6 && block.length >= 32 && !acc.coverBlob) {
       // PICTURE
       let pos = 4;
@@ -535,6 +573,7 @@ export async function parseAudioFile(
 
   const headLimit = Math.min(fileSize, 4 * 1024 * 1024);
   const headBytes = readFilePart(filePath, 0, headLimit);
+  let mp4: Buffer | null = null;
 
   if (
     headBytes.length >= 10 &&
@@ -549,17 +588,13 @@ export async function parseAudioFile(
     } else {
       parseId3v2(headBytes, acc);
     }
+  } else if (headBytes.length >= 8 && headBytes.toString('latin1', 4, 8) === 'ftyp') {
+    mp4 = readMp4Moov(filePath, fileSize) ?? headBytes;
+    parseMp4Ilst(mp4, 0, mp4.length, acc);
+  } else if (headBytes.toString('latin1', 0, 4) === 'OggS') {
+    parseOgg(headBytes, acc);
   } else {
     parseFlac(headBytes, acc);
-    if (
-      headBytes.length >= 8 &&
-      headBytes[4] === 0x66 &&
-      headBytes[5] === 0x74 &&
-      headBytes[6] === 0x79 &&
-      headBytes[7] === 0x70
-    ) {
-      parseMp4Ilst(headBytes, 0, headBytes.length, acc);
-    }
   }
 
   if ((!acc.title || !acc.artist || !acc.album) && fileSize >= 128) {
@@ -570,8 +605,8 @@ export async function parseAudioFile(
   let durationSec = 0;
   if (acc.durationMs !== undefined) {
     durationSec = acc.durationMs / 1000;
-  } else if (getFileExtension(fileName) === '.m4a' || getFileExtension(fileName) === '.mp4') {
-    const mp4Duration = parseMp4Duration(headBytes);
+  } else if (mp4) {
+    const mp4Duration = parseMp4Duration(mp4);
     if (mp4Duration !== undefined) durationSec = mp4Duration;
   }
 
