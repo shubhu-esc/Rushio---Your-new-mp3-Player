@@ -19,6 +19,8 @@ import { countOutcome, installWallpaper, readExportManifest, runMigration, type 
 import { parseAudioFile } from './lib/metadataParser';
 import { handleValorProtocol, registerValorScheme } from './lib/protocol';
 import { MIN_H, MIN_W, placeWindow } from './lib/windowPlacement';
+import { readAudioInfo } from './lib/audioInfo';
+import { buildM3u, matchEntries, parseM3u } from './lib/m3u';
 import { canonicalYouTubeUrl, downloadAudio, findTool, INSTALL_HINT } from './lib/youtube';
 import { fetchPlaylistViaApi, fetchSpotifyList, parseSpotifyLink, youtubeSearchFor, type SpotifyList } from './lib/spotify';
 import { apiGet, authorizeUrl, exchangeCode, isClientId, pkcePair, REDIRECT_PORT, REDIRECT_URI, refreshTokens, SpotifyApiError, waitForCallback, type Tokens } from './lib/spotifyAuth';
@@ -463,6 +465,90 @@ handle('library:getMetadata', async (trackId) => {
 });
 
 handle('library:saveMetadata', (trackId, edits) => saveTrackEdits(str(trackId), sanitizeEdits(edits)));
+
+/* ------------------------------------------- track details & leveling */
+
+handle('library:trackDetails', async (trackId) => {
+  const track = getTracks().find((t) => t.id === str(trackId));
+  if (!track) throw new Error('Track not found.');
+  const base = { filePath: track.filePath, isManaged: track.isManaged, available: track.isAvailable };
+  if (!track.isAvailable) return base;
+  const st = await fs.promises.stat(track.filePath);
+  let info = {};
+  try {
+    info = readAudioInfo(track.filePath, track.durationSec);
+  } catch {
+    // unreadable header: show what is known
+  }
+  const tags = await parseAudioFile(track.filePath, path.basename(track.filePath), st.size).catch(() => null);
+  return { ...base, ...info, fileSize: st.size, replayGainDb: tags?.replayGainDb, replayGainPeak: tags?.replayGainPeak };
+});
+
+// shortcut: cached per session by track id; a file re-tagged outside Valor is re-read after restart.
+const replayGainCache = new Map<string, { gainDb: number; peak: number | null } | null>();
+handle('library:replayGain', async (trackId) => {
+  const id = str(trackId);
+  if (replayGainCache.has(id)) return replayGainCache.get(id);
+  const paths = getTrackPaths(id);
+  let rg: { gainDb: number; peak: number | null } | null = null;
+  try {
+    const st = await fs.promises.stat(paths!.filePath);
+    const m = await parseAudioFile(paths!.filePath, path.basename(paths!.filePath), st.size);
+    if (m.replayGainDb !== undefined) rg = { gainDb: m.replayGainDb, peak: m.replayGainPeak ?? null };
+  } catch {
+    // missing or unreadable file: no ReplayGain
+  }
+  replayGainCache.set(id, rg);
+  return rg;
+});
+
+/* ------------------------------------------------- M3U8 playlists */
+
+const m3uTracks = () =>
+  getTracks().map((t) => ({ id: t.id, filePath: t.filePath, fileName: t.fileName, title: t.title, artist: t.artist, durationSec: t.durationSec }));
+
+handle('playlists:export', async (playlistId) => {
+  const pl = getPlaylists().find((p) => p.id === str(playlistId));
+  if (!pl) throw new Error('Playlist not found.');
+  const byId = new Map(m3uTracks().map((t) => [t.id, t]));
+  const tracks = pl.trackIds.map((id) => byId.get(id)).filter((t) => t !== undefined);
+  const res = await dialog.showSaveDialog(mainWindow!, {
+    title: 'Export playlist',
+    defaultPath: path.join(app.getPath('music'), `${[...pl.name].map((c) => (c < ' ' || '<>:"/\\|?*'.includes(c) ? '_' : c)).join('').trim() || 'Playlist'}.m3u8`),
+    filters: [{ name: 'M3U8 playlist', extensions: ['m3u8'] }],
+  });
+  if (res.canceled || !res.filePath) return { saved: false };
+  const target = /\.m3u8?$/i.test(res.filePath) ? res.filePath : `${res.filePath}.m3u8`;
+  await fs.promises.writeFile(target, buildM3u(pl.name, tracks), 'utf8');
+  return { saved: true, path: target, count: tracks.length };
+});
+
+handle('playlists:import', async () => {
+  const res = await dialog.showOpenDialog(mainWindow!, {
+    title: 'Import playlist',
+    properties: ['openFile'],
+    filters: [{ name: 'Playlists', extensions: ['m3u8', 'm3u'] }],
+  });
+  if (res.canceled || !res.filePaths[0]) return null;
+  const file = res.filePaths[0];
+  const st = await fs.promises.stat(file);
+  if (st.size > 5 * 1024 * 1024) throw new Error('That playlist file is too large (over 5 MB).');
+  const bytes = await fs.promises.readFile(file);
+  // .m3u8 is UTF-8; old .m3u files are often Windows-1252, so fall back when UTF-8 does not decode.
+  let text = new TextDecoder('utf-8').decode(bytes);
+  if (text.includes('\uFFFD')) text = new TextDecoder('windows-1252').decode(bytes);
+  const entries = parseM3u(text);
+  if (entries.length === 0) throw new Error('No songs found in that playlist file.');
+  const { ids, unmatched } = matchEntries(entries, path.dirname(file), m3uTracks());
+  if (ids.length === 0) return { playlistId: '', name: '', matched: 0, unmatched };
+  const taken = new Set(getPlaylists().map((p) => p.name.toLowerCase()));
+  const base = playlistName(path.basename(file).replace(/\.m3u8?$/i, '').trim().slice(0, 100) || 'Imported playlist');
+  let name = base;
+  for (let n = 2; taken.has(name.toLowerCase()); n += 1) name = `${base} (${n})`;
+  const playlistId = createPlaylist(name);
+  setPlaylistTracks(playlistId, ids);
+  return { playlistId, name, matched: ids.length, unmatched };
+});
 
 handle('library:relinkTrack', async (trackId) => {
   const id = str(trackId);

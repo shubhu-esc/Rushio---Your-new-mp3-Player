@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import type { MetadataField, TrackMetadata } from '../storage/storageService';
 import { getTrackMetadata, saveTrackMetadata } from '../storage/storageService';
 
-const FIELDS: Array<{ key: MetadataField; label: string; maxLength: number; inputMode?: 'numeric' }> = [
+type TextField = Exclude<MetadataField, 'gainDb'>;
+
+const FIELDS: Array<{ key: TextField; label: string; maxLength: number; inputMode?: 'numeric' }> = [
   { key: 'title', label: 'Title', maxLength: 300 },
   { key: 'artist', label: 'Artist', maxLength: 300 },
   { key: 'album', label: 'Album', maxLength: 300 },
@@ -16,7 +18,7 @@ const text = (v: string | number | null | undefined) => (v === null || v === und
 /** Edits Valor's library entry only; the audio file and its tags are never changed. */
 export function MetadataEditor({ trackId, onClose, onSaved }: { trackId: string; onClose: () => void; onSaved: () => void }) {
   const [meta, setMeta] = useState<TrackMetadata | null>(null);
-  const [values, setValues] = useState<Record<MetadataField, string>>({ title: '', artist: '', album: '', year: '', genre: '', trackNo: '' });
+  const [values, setValues] = useState<Record<TextField, string>>({ title: '', artist: '', album: '', year: '', genre: '', trackNo: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -24,7 +26,7 @@ export function MetadataEditor({ trackId, onClose, onSaved }: { trackId: string;
     void getTrackMetadata(trackId)
       .then((m) => {
         setMeta(m);
-        setValues(Object.fromEntries(FIELDS.map(({ key }) => [key, text(m.edits[key] ?? m.original[key])])) as Record<MetadataField, string>);
+        setValues(Object.fromEntries(FIELDS.map(({ key }) => [key, text(m.edits[key] ?? m.original[key])])) as Record<TextField, string>);
       })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Could not read this track.'));
   }, [trackId]);

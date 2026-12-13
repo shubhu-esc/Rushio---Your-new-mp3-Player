@@ -1,6 +1,8 @@
 /**
  * Six-band equalizer on the app's single <audio> element via Web Audio:
- * audio → pre-gain (headroom) → low shelf → 4 peaking → high shelf → speakers.
+ * audio → level (volume leveling) → fade (crossfade) → pre-gain (headroom)
+ *       → low shelf → 4 peaking → high shelf → limiter → speakers.
+ * A crossfade's outgoing "tail" player joins at the fade stage, so EQ and limiter apply to both.
  * The graph is built once per element and never rewired; bypass sets every gain
  * to 0 dB, so switching tracks, presets or screens cannot interrupt playback.
  */
@@ -51,15 +53,18 @@ export function headroomDb(s: EqSettings): number {
   return boost > 0 ? -(boost + 1) : 0;
 }
 
-interface Graph {
+export interface Graph {
   ctx: AudioContext;
+  level: GainNode;
+  fade: GainNode;
   pre: GainNode;
   filters: BiquadFilterNode[];
+  limiter: DynamicsCompressorNode;
 }
 
 const graphs = new WeakMap<HTMLAudioElement, Graph>();
 
-function graphFor(audio: HTMLAudioElement): Graph | null {
+export function graphFor(audio: HTMLAudioElement): Graph | null {
   const existing = graphs.get(audio);
   if (existing) return existing;
   if (typeof AudioContext === 'undefined') return null;
@@ -73,13 +78,16 @@ function graphFor(audio: HTMLAudioElement): Graph | null {
     if (b.type === 'peaking') f.Q.value = 1.1;
     return f;
   });
-  const chain: AudioNode[] = [source, pre, ...filters];
+  const level = ctx.createGain();
+  const fade = ctx.createGain();
+  const limiter = ctx.createDynamicsCompressor();
+  setLimiterParams(limiter, false);
+  const chain: AudioNode[] = [source, level, fade, pre, ...filters, limiter, ctx.destination];
   for (let i = 1; i < chain.length; i += 1) chain[i - 1].connect(chain[i]);
-  filters[filters.length - 1].connect(ctx.destination);
   // The context starts suspended until a user gesture; resume whenever playback starts.
   audio.addEventListener('play', () => void ctx.resume());
   if (!audio.paused) void ctx.resume();
-  const graph = { ctx, pre, filters };
+  const graph = { ctx, level, fade, pre, filters, limiter };
   graphs.set(audio, graph);
   return graph;
 }
@@ -92,4 +100,30 @@ export function applyEq(audio: HTMLAudioElement, s: EqSettings): boolean {
   g.pre.gain.setTargetAtTime(10 ** (headroomDb(s) / 20), t, 0.03);
   g.filters.forEach((f, i) => f.gain.setTargetAtTime(s.enabled ? s.gains[i] : 0, t, 0.03));
   return true;
+}
+
+/** Off: ratio 1 (passes everything unchanged). On: a brick-wall-like limiter just under full scale. */
+function setLimiterParams(l: DynamicsCompressorNode, on: boolean): void {
+  l.threshold.value = on ? -1 : 0;
+  l.knee.value = 0;
+  l.ratio.value = on ? 20 : 1;
+  l.attack.value = 0.002;
+  l.release.value = 0.15;
+}
+
+/** Volume leveling: the current track's gain in dB, with the safety limiter on while leveling is used. */
+export function setTrackLevel(audio: HTMLAudioElement, db: number, limiterOn: boolean): boolean {
+  const g = graphFor(audio);
+  if (!g) return false;
+  g.level.gain.setTargetAtTime(10 ** (db / 20), g.ctx.currentTime, 0.03);
+  setLimiterParams(g.limiter, limiterOn);
+  return true;
+}
+
+/** Leveling gain for a track: ReplayGain (never boosted past its peak) plus the user's adjustment. */
+export function levelDb(rg: { gainDb: number; peak: number | null } | null | undefined, userDb: number | null | undefined): number {
+  let db = rg?.gainDb ?? 0;
+  if (rg?.peak && rg.peak > 0) db = Math.min(db, -20 * Math.log10(rg.peak));
+  db += userDb ?? 0;
+  return Math.max(-24, Math.min(12, db));
 }

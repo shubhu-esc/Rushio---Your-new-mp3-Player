@@ -26,7 +26,7 @@ import type {
  * migrating an existing database a backup copy (valor.db.bak-v<old>) is made.
  */
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 type SqlStatic = Awaited<ReturnType<typeof initSqlJs>>;
 type Database = InstanceType<SqlStatic['Database']>;
@@ -45,6 +45,7 @@ const DEFAULT_PREFS: Preferences = {
   accentColor: null,
   volume: 0.8,
   equalizer: { enabled: true, preset: 'flat', gains: [0, 0, 0, 0, 0, 0] },
+  playback: { leveling: false, crossfadeSec: 0 },
 };
 
 const MIGRATIONS: Record<number, string> = {
@@ -117,6 +118,10 @@ const MIGRATIONS: Record<number, string> = {
       track_id TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
       title TEXT, artist TEXT, album TEXT, year TEXT, genre TEXT, track_no INTEGER
     );
+  `,
+  // Per-track volume adjustment (dB) for volume leveling. Playback only; files are never changed.
+  7: `
+    ALTER TABLE track_edits ADD COLUMN gain_db REAL;
   `,
 };
 
@@ -229,6 +234,7 @@ interface TrackDbRow {
   year: string | null;
   genre: string | null;
   track_no: number | null;
+  gain_db: number | null;
 }
 
 /** Same key the UI uses to group albums: album + artist, case-insensitive. */
@@ -246,7 +252,7 @@ export function getTracks(): TrackRow[] {
   const raw = rows<TrackDbRow>(
     `SELECT t.id, t.file_path, t.file_name,
             COALESCE(e.title, t.title) AS title, COALESCE(e.artist, t.artist) AS artist,
-            COALESCE(e.album, t.album) AS album, e.year, e.genre, e.track_no,
+            COALESCE(e.album, t.album) AS album, e.year, e.genre, e.track_no, e.gain_db,
             t.duration_sec, t.mime_type, t.file_size, t.added_at, t.cover_path, t.is_managed,
             t.is_favorite, t.import_group
      FROM tracks t LEFT JOIN track_edits e ON e.track_id = t.id
@@ -297,6 +303,7 @@ export function getTracks(): TrackRow[] {
       year: r.year ?? null,
       genre: r.genre ?? null,
       trackNo: r.track_no ?? null,
+      gainDb: r.gain_db ?? null,
       isManaged: r.is_managed === 1,
       isAvailable: fs.existsSync(r.file_path),
     };
@@ -474,10 +481,12 @@ export function replaceTrackFile(id: string, t: Pick<NewTrack, 'filePath' | 'fil
 
 /* ------------------------------------------------------- metadata edits */
 
-export const EDIT_FIELDS = ['title', 'artist', 'album', 'year', 'genre', 'trackNo'] as const;
+export const EDIT_FIELDS = ['title', 'artist', 'album', 'year', 'genre', 'trackNo', 'gainDb'] as const;
+export const GAIN_MIN_DB = -12;
+export const GAIN_MAX_DB = 6;
 export type EditField = (typeof EDIT_FIELDS)[number];
 export type TrackEdits = Partial<Record<EditField, string | number | null>>;
-const EDIT_COLUMN: Record<EditField, string> = { title: 'title', artist: 'artist', album: 'album', year: 'year', genre: 'genre', trackNo: 'track_no' };
+const EDIT_COLUMN: Record<EditField, string> = { title: 'title', artist: 'artist', album: 'album', year: 'year', genre: 'genre', trackNo: 'track_no', gainDb: 'gain_db' };
 
 /** Validates edits from the UI. A field set to null (or '') reverts to the imported value. */
 export function sanitizeEdits(input: unknown): TrackEdits {
@@ -491,6 +500,10 @@ export function sanitizeEdits(input: unknown): TrackEdits {
     else if (f === 'year') {
       if (!/^\d{4}$/.test(v)) throw new Error('Year must be four digits, like 1999.');
       out.year = v;
+    } else if (f === 'gainDb') {
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < GAIN_MIN_DB || n > GAIN_MAX_DB) throw new Error(`Volume adjustment must be between ${GAIN_MIN_DB} and +${GAIN_MAX_DB} dB.`);
+      out.gainDb = n === 0 ? null : Math.round(n * 2) / 2;
     } else if (f === 'trackNo') {
       const n = Number(v);
       if (!Number.isInteger(n) || n < 1 || n > 999) throw new Error('Track number must be a whole number from 1 to 999.');
@@ -522,10 +535,10 @@ export function saveTrackEdits(id: string, edits: TrackEdits): boolean {
   if (EDIT_FIELDS.every((f) => merged[f] === null)) exec('DELETE FROM track_edits WHERE track_id = ?', [id]);
   else {
     exec(
-      `INSERT INTO track_edits (track_id, title, artist, album, year, genre, track_no) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO track_edits (track_id, title, artist, album, year, genre, track_no, gain_db) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(track_id) DO UPDATE SET title = excluded.title, artist = excluded.artist, album = excluded.album,
-         year = excluded.year, genre = excluded.genre, track_no = excluded.track_no`,
-      [id, merged.title, merged.artist, merged.album, merged.year, merged.genre, merged.trackNo],
+         year = excluded.year, genre = excluded.genre, track_no = excluded.track_no, gain_db = excluded.gain_db`,
+      [id, merged.title, merged.artist, merged.album, merged.year, merged.genre, merged.trackNo, merged.gainDb],
     );
   }
   persist();
@@ -681,6 +694,10 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
       preset: typeof e.preset === 'string' && /^[a-z]{1,20}$/.test(e.preset) ? e.preset : 'custom',
       gains: [0, 1, 2, 3, 4, 5].map((i) => Math.round(num(gains[i], -12, 12) ?? 0)),
     };
+  }
+  if (p.playback && typeof p.playback === 'object') {
+    const b = p.playback as Record<string, unknown>;
+    out.playback = { leveling: b.leveling === true, crossfadeSec: [0, 2, 4, 6].includes(b.crossfadeSec as number) ? (b.crossfadeSec as number) : 0 };
   }
   return out;
 }

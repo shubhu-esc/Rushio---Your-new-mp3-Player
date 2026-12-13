@@ -1166,3 +1166,107 @@ html {
 .meta-error {
   color: #f6a39b;
 }
+
+/* Stable shell: same width with or without a scrollbar, and the section header keeps its
+   controls in the same place on every tab (title column has a fixed minimum, count pinned right). */
+html {
+  scrollbar-gutter: stable;
+}
+
+.library-section-header {
+  justify-content: flex-start;
+}
+
+.library-section-title {
+  min-width: 150px;
+}
+
+.library-section-header .library-count {
+  margin-left: auto;
+}
+
+.dock-band {
+  display: none;
+}
+
+html[data-dock-band] .dock-band {
+  display: block;
+}
+
+/* Track details dialog */
+.track-details {
+  width: min(500px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+
+.track-details-title {
+  margin-top: -6px;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.track-details-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.track-details-list > div {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 12px;
+  font-size: 0.82rem;
+}
+
+.track-details-list dt {
+  color: var(--text-secondary);
+}
+
+.track-details-list dd {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+.track-details-path {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  word-break: break-all;
+  user-select: text;
+}
+
+.track-details-path small {
+  color: var(--text-secondary);
+  word-break: normal;
+}
+
+.track-details-gain {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.82rem;
+}
+
+.track-details-gain-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.track-details-gain-row input {
+  flex: 1;
+  accent-color: var(--accent-primary);
+}
+
+.link-button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent-bright);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

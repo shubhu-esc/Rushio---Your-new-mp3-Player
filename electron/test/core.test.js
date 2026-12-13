@@ -325,3 +325,37 @@ test('v6: metadata edits and revert, remove + undo, window placement, extra tags
   const m = await parseAudioFile(f, 'tags.mp3', fs.statSync(f).size);
   assert.deepStrictEqual([m.year, m.genre, m.trackNo], ['2004', 'Rock', 3]);
 });
+
+test('m3u8: parse, match and build; per-track gain validation; v7 prefs', async () => {
+  const { parseM3u, matchEntries, buildM3u } = require('../dist/lib/m3u.js');
+  const base = path.join(os.tmpdir(), 'lists');
+  const lib = [
+    { id: 'a', filePath: path.join(os.tmpdir(), 'Music', 'Song A.mp3'), fileName: 'Song A.mp3', title: 'Song A', artist: 'Band', durationSec: 200 },
+    { id: 'b', filePath: path.join(os.tmpdir(), 'Music', 'b.flac'), fileName: 'b.flac', title: 'Bee', artist: 'Other', durationSec: 61.4 },
+    { id: 'c', filePath: path.join(os.tmpdir(), 'Music', 'c.mp3'), fileName: 'c.mp3', title: 'Twin', artist: 'X', durationSec: 10 },
+    { id: 'd', filePath: path.join(os.tmpdir(), 'Music', 'd.mp3'), fileName: 'd.mp3', title: 'Twin', artist: 'Y', durationSec: 10 },
+  ];
+  // Round trip keeps order and duplicates.
+  const text = buildM3u('Mix', [lib[1], lib[0], lib[1]]);
+  assert.match(text, /^#EXTM3U\r\n#PLAYLIST:Mix\r\n#EXTINF:61,Other - Bee\r\n/);
+  assert.deepStrictEqual(matchEntries(parseM3u(text), base, lib), { ids: ['b', 'a', 'b'], unmatched: [] });
+  // Foreign list: relative path by file name, file:// URL, EXTINF name, ambiguous title, web URL, plain missing file.
+  const foreign = '﻿#EXTM3U\n#EXTINF:200,Whatever\n..\\elsewhere\\Song A.mp3\n' +
+    `file:///${lib[1].filePath.replace(/\\/g, '/')}\n#EXTINF:5,Band - Song A\nmissing.mp3\n#EXTINF:10,Twin\ngone.mp3\nhttp://radio.example/stream\n\nnope.ogg\n`;
+  const r = matchEntries(parseM3u(foreign), base, lib);
+  assert.deepStrictEqual(r.ids, ['a', 'b', 'a']);
+  assert.deepStrictEqual(r.unmatched, ['Twin (gone.mp3)', 'http://radio.example/stream', 'nope.ogg']);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'valor-v7-'));
+  await db.initDb(path.join(tmp, 'data'));
+  assert.deepStrictEqual(db.getPreferences().playback, { leveling: false, crossfadeSec: 0 });
+  assert.deepStrictEqual(db.sanitizePreferences({ playback: { leveling: true, crossfadeSec: 5 } }).playback, { leveling: true, crossfadeSec: 0 });
+  const id = db.insertTrack({ fileName: 'g.mp3', durationSec: 1, mimeType: 'audio/mpeg', fileSize: 1, lastModified: 0, coverPath: null, coverMimeType: null, filePath: path.join(tmp, 'g.mp3'), contentHash: 'g1', title: 'G', artist: 'A', album: 'L', importGroup: 'X' });
+  db.saveTrackEdits(id, db.sanitizeEdits({ gainDb: -4.3 }));
+  assert.strictEqual(db.getTracks()[0].gainDb, -4.5); // stored in 0.5 dB steps
+  db.saveTrackEdits(id, db.sanitizeEdits({ title: 'New' }));
+  assert.strictEqual(db.getTracks()[0].gainDb, -4.5); // editing details keeps the gain
+  db.saveTrackEdits(id, db.sanitizeEdits({ gainDb: null, title: null }));
+  assert.strictEqual(db.getTracks()[0].gainDb, null);
+  assert.throws(() => db.sanitizeEdits({ gainDb: 9 }), /between -12 and \+6/);
+});

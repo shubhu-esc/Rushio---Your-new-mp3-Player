@@ -18,6 +18,9 @@ export interface ParsedAudioMetadata {
   mimeType: string;
   coverBlob?: Buffer;
   coverMimeType?: string;
+  /** ReplayGain track gain (dB) and peak (linear, 1.0 = full scale), when tagged. */
+  replayGainDb?: number;
+  replayGainPeak?: number;
   /** Only filled when the file's tags contain them (used by the metadata editor's "revert"). */
   year?: string;
   genre?: string;
@@ -25,6 +28,8 @@ export interface ParsedAudioMetadata {
 }
 
 interface TagAccumulator {
+  replayGainDb?: number;
+  replayGainPeak?: number;
   title?: string;
   artist?: string;
   album?: string;
@@ -90,28 +95,41 @@ function sniffImageMime(bytes: Uint8Array, declaredMime?: string): string {
   return 'image/jpeg';
 }
 
-function decodeId3Text(bytes: Uint8Array, encodingByte: number): string {
+function decodeId3Raw(bytes: Uint8Array, encodingByte: number): string {
   if (bytes.length === 0) return '';
   try {
     if (encodingByte === 0) {
-      return cleanText(new TextDecoder('iso-8859-1').decode(bytes));
+      return (new TextDecoder('iso-8859-1').decode(bytes));
     }
     if (encodingByte === 1) {
       if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
-        return cleanText(new TextDecoder('utf-16be').decode(bytes.subarray(2)));
+        return (new TextDecoder('utf-16be').decode(bytes.subarray(2)));
       }
       if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
-        return cleanText(new TextDecoder('utf-16le').decode(bytes.subarray(2)));
+        return (new TextDecoder('utf-16le').decode(bytes.subarray(2)));
       }
-      return cleanText(new TextDecoder('utf-16le').decode(bytes));
+      return (new TextDecoder('utf-16le').decode(bytes));
     }
     if (encodingByte === 2) {
-      return cleanText(new TextDecoder('utf-16be').decode(bytes));
+      return (new TextDecoder('utf-16be').decode(bytes));
     }
-    return cleanText(new TextDecoder('utf-8', { fatal: false }).decode(bytes));
+    return (new TextDecoder('utf-8', { fatal: false }).decode(bytes));
   } catch {
-    return cleanText(new TextDecoder('utf-8', { fatal: false }).decode(bytes));
+    return (new TextDecoder('utf-8', { fatal: false }).decode(bytes));
   }
+}
+
+function decodeId3Text(bytes: Uint8Array, encodingByte: number): string {
+  return cleanText(decodeId3Raw(bytes, encodingByte));
+}
+
+/** ReplayGain values: "-6.48 dB" → -6.48; peak "0.988" → 0.988. */
+function addReplayGain(acc: TagAccumulator, key: string, value: string): void {
+  const k = key.trim().toUpperCase();
+  const n = Number.parseFloat(value.replace(',', '.'));
+  if (!Number.isFinite(n)) return;
+  if (k === 'REPLAYGAIN_TRACK_GAIN' && acc.replayGainDb === undefined && Math.abs(n) <= 60) acc.replayGainDb = n;
+  else if (k === 'REPLAYGAIN_TRACK_PEAK' && acc.replayGainPeak === undefined && n > 0 && n <= 10) acc.replayGainPeak = n;
 }
 
 function readSynchsafe32(bytes: Uint8Array, offset: number): number {
@@ -254,6 +272,9 @@ function parseId3v2(buffer: Uint8Array, acc: TagAccumulator): void {
         addExtra(acc, 'genre', decodeId3Text(payload.subarray(1), payload[0]));
       } else if (frameId === 'TRCK') {
         addExtra(acc, 'trackNo', decodeId3Text(payload.subarray(1), payload[0]));
+      } else if (frameId === 'TXXX') {
+        const [desc = '', value = ''] = decodeId3Raw(payload.subarray(1), payload[0]).split('\0').filter((x) => x !== '');
+        addReplayGain(acc, desc, value);
       } else if (frameId === 'TLEN' && acc.durationMs === undefined) {
         acc.durationMs = Number.parseInt(decodeId3Text(payload.subarray(1), payload[0]), 10) || undefined;
       }
@@ -330,6 +351,7 @@ function parseFlac(buffer: Uint8Array, acc: TagAccumulator): void {
             else if (key === 'DATE' || key === 'YEAR') addExtra(acc, 'year', val);
             else if (key === 'GENRE') addExtra(acc, 'genre', val);
             else if (key === 'TRACKNUMBER') addExtra(acc, 'trackNo', val);
+            else if (key.startsWith('REPLAYGAIN_')) addReplayGain(acc, key, val);
           }
         }
       }
@@ -408,7 +430,19 @@ function parseMp4Ilst(buffer: Uint8Array, start: number, end: number, acc: TagAc
         walk(cursor + 8, cursor + size, depth + 1);
       } else if (type === 'meta') {
         walk(cursor + 12, cursor + size, depth + 1);
-      } else if (
+      } else if (type === '----') {
+        let inner = cursor + 8;
+        let name = '';
+        while (inner + 8 <= cursor + size) {
+          const innerSize = readUint32BE(buffer, inner);
+          if (innerSize < 8 || inner + innerSize > cursor + size) break;
+          const innerType = ascii.decode(buffer.subarray(inner + 4, inner + 8));
+          if (innerType === 'name') name = utf8.decode(buffer.subarray(inner + 12, inner + innerSize));
+          else if (innerType === 'data' && name) addReplayGain(acc, name, utf8.decode(buffer.subarray(inner + 16, inner + innerSize)));
+          inner += innerSize;
+        }
+      }
+      if (
         type === '\xa9nam' ||
         type === '\xa9ART' ||
         type === '\xa9alb' ||
@@ -552,5 +586,7 @@ export async function parseAudioFile(
     year: acc.year,
     genre: acc.genre,
     trackNo: acc.trackNo,
+    replayGainDb: acc.replayGainDb,
+    replayGainPeak: acc.replayGainPeak,
   };
 }

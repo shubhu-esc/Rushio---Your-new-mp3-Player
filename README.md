@@ -122,6 +122,13 @@ The top of the main screen shows **Folders** and the **Equalizer** side by side.
   * To avoid clipping, Valor lowers the overall level by the largest boost plus 1 dB. A boosted preset therefore sounds slightly quieter overall, while the boosted bands are louder relative to the rest.
 * Still/live background: the **Live Motion** chip in the header and the setting in **Settings** (the gear at the top right).
 
+### Volume leveling and crossfade
+
+Both are in **Settings → Playback** and are off by default.
+
+* **Volume leveling** plays songs at a similar loudness. It uses the ReplayGain track gain in the file's tags (MP3 ID3 `TXXX`, FLAC/Vorbis comments, M4A freeform tags), never boosting a song past its tagged peak. Songs without tags can get a per-song **Volume adjustment** (−12 to +6 dB) in **⋯ → Track details…**, with **Reset**. A limiter just under full scale prevents clipping while leveling is on. Audio files are never changed. The equalizer and volume slider work as before.
+* **Crossfade** (2, 4 or 6 s) blends the end of a song into the next when the song changes by itself. Pausing, seeking, Next/Previous and picking another song never crossfade, and stop a crossfade in progress. There is no crossfade at the end of the queue, with *repeat one*, or when the sleep timer is set to stop after the current song. Each song keeps its own leveling through the fade.
+
 ### Window and tray
 
 * Valor remembers the window's size, position and maximized state. If that spot is no longer on any screen (for example, a monitor was unplugged), the window opens centered on the main screen. Minimum size is 720 × 560.
@@ -148,6 +155,8 @@ Ignored while you type in a text field. Space is also left alone when a button h
 * **Playlists** (Playlists tab): create, rename, delete, play, reorder (↑/↓) and remove songs. Add songs with **⋯ → Add to playlist**. A playlist stores only song references, so deleting one never deletes music, and removing a song from the library also removes it from playlists.
 * **Album artwork.** Each album shows one cover everywhere: rows, album cards, the player dock and Now Playing. Valor uses the art embedded in the album's first-imported track that has art, so tracks without their own art still match their album. **⋯ → Change album artwork…** lets you pick your own image. It is copied into Valor's data folder and never written into your music files. **Reset album artwork** goes back to the embedded art. Music with no art at all gets a neutral *no artwork* tile, never the Valor logo.
 * **Edit details.** **⋯ → Edit details…** changes title, artist, album, year, genre and track number. Edits are stored in Valor's database and shown everywhere (rows, albums, artists, search, player). The audio file and its tags are never rewritten. **Revert** on each field goes back to the value from the file.
+* **Track details.** **⋯ → Track details…** shows the format, codec, bitrate (marked *average* for variable-bitrate files), sample rate, channels, bit depth, file size, ReplayGain and the file's location. Values a file does not state are left out.
+* **Playlist files (.m3u8).** **Playlists → Import playlist…** reads `.m3u8` or `.m3u` files and makes a new playlist of the songs already in your library, matched by path, then file name, then the "Artist - Title" line. Songs that cannot be matched are listed and skipped; no files are copied, changed or deleted. **Export…** on an open playlist saves a standard extended M3U8 (UTF-8, absolute paths, in order) that other players can open.
 * **Missing files.** A row whose file was moved or deleted is marked, and offers **Locate** (also in **⋯ → Locate file…**), which copies the file you pick back into the media folder. Re-importing works too.
 * **Remove from library…** asks whether to keep Valor's copy or move it to the Recycle Bin. Your original file is never touched.
 

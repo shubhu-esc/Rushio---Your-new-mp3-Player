@@ -428,3 +428,18 @@
   font-family: var(--font-mono);
   font-size: 12px;
 }
+
+/* A segmented choice inside a settings row (e.g. crossfade length): one compact line. */
+.settings-row .settings-segmented {
+  flex: 0 0 auto;
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+}
+
+.settings-row .settings-segmented button {
+  padding: 7px 11px;
+  white-space: nowrap;
+}

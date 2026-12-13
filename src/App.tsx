@@ -73,6 +73,9 @@ import {
   cancelOperation as serviceCancelImport,
   removeLibraryTrack,
   undoRemoveTrack,
+  getReplayGain,
+  exportPlaylistFile,
+  importPlaylistFile,
   importPaths as serviceImportPaths,
   getPathForFile,
   onTrayAction,
@@ -124,6 +127,10 @@ import { Equalizer } from './components/Equalizer';
 import { FoldersPanel } from './components/FoldersPanel';
 import { IncrementalList } from './components/IncrementalList';
 import { MetadataEditor } from './components/MetadataEditor';
+import { TrackDetails } from './components/TrackDetails';
+import { levelDb, setTrackLevel } from './audio/equalizer';
+import { cancelCrossfade, fadeInMain, startTail } from './audio/crossfade';
+import { getPlayback, loadPlayback, usePlayback } from './audio/playbackPrefs';
 import './App.css';
 
 interface LibraryTrack extends PlayerTrackSummary {
@@ -188,6 +195,7 @@ interface StoredTrackBase {
   lastPlayedAt?: number | null;
   artSource?: 'override' | 'embedded' | 'none';
   importGroup?: string;
+  gainDb?: number | null;
 }
 
 interface ImportedTrackView {
@@ -221,6 +229,7 @@ function tracksToViews(tracks: DesktopTrack[]): ImportedTrackView[] {
         lastPlayedAt: track.lastPlayedAt,
         artSource: track.artSource,
         importGroup: track.importGroup,
+        gainDb: track.gainDb,
       },
       coverUrl: cover,
     };
@@ -367,6 +376,7 @@ export function App() {
   const [importProgress, setImportProgress] = useState<ImportProgressState | null>(null);
   const [statusBanner, setStatusBanner] = useState<StatusBanner | null>(null);
   const [editTrackId, setEditTrackId] = useState<string | null>(null);
+  const [detailsTrackId, setDetailsTrackId] = useState<string | null>(null);
   const [dropActive, setDropActive] = useState(false);
 
   const [customWallpaper, setCustomWallpaper] = useState<ActiveWallpaper | null>(null);
@@ -494,13 +504,64 @@ export function App() {
       document.documentElement.style.setProperty('--dock-space', `${band + 16}px`);
     });
     ro.observe(dock);
-    return () => ro.disconnect();
+    // The strip is only needed when content reaches it, which is exactly when the page scrolls
+    // (the stage's bottom padding equals the strip). Short pages keep the full wallpaper.
+    const root = document.documentElement;
+    const sync = () => root.toggleAttribute('data-dock-band', root.scrollHeight > window.innerHeight + 1);
+    const stage = new ResizeObserver(sync);
+    stage.observe(document.body);
+    window.addEventListener('resize', sync);
+    return () => {
+      ro.disconnect();
+      stage.disconnect();
+      window.removeEventListener('resize', sync);
+    };
   }, []);
 
   // Startup milestones for timing (read with performance.getEntriesByType('mark')); no runtime cost.
   useEffect(() => {
     performance.mark('valor:first-render');
+    loadPlayback();
   }, []);
+
+  /* ----- volume leveling: ReplayGain from the file (read once, cached) + the user's per-track adjustment */
+  const playback = usePlayback();
+  const selectedTrackIdRef = useRef<string | null>(null);
+  const replayGainRef = useRef(new Map<string, { gainDb: number; peak: number | null } | null>());
+  const gainOf = useCallback((id: string) => importedViews.find((v) => v.record.id === id)?.record.gainDb ?? null, [importedViews]);
+  /** Applies the level for a track now if its ReplayGain is known, else as soon as it has been read. */
+  const applyLevel = useCallback(
+    (id: string | null) => {
+      const audio = audioRef.current;
+      if (!audio || !id) return;
+      if (!getPlayback().leveling) {
+        setTrackLevel(audio, 0, false);
+        return;
+      }
+      const cache = replayGainRef.current;
+      if (cache.has(id) || !isElectronApp) {
+        setTrackLevel(audio, levelDb(cache.get(id), gainOf(id)), true);
+        return;
+      }
+      void getReplayGain(id).then((rg) => {
+        cache.set(id, rg);
+        if (selectedTrackIdRef.current === id) setTrackLevel(audio, levelDb(rg, gainOf(id)), true);
+      });
+    },
+    [gainOf, isElectronApp],
+  );
+  /** Reads the next song's ReplayGain ahead of time so a crossfade starts at the right level. */
+  const prefetchLevel = useCallback(
+    (id: string | null | undefined) => {
+      if (id && isElectronApp && getPlayback().leveling && !replayGainRef.current.has(id)) {
+        void getReplayGain(id).then((rg) => replayGainRef.current.set(id, rg));
+      }
+    },
+    [isElectronApp],
+  );
+  /** Set while the main element switches tracks for a crossfade (its pause/seek events are not user actions). */
+  const crossfadeSwitchRef = useRef(false);
+  const crossfadeFromRef = useRef<string | null>(null);
   useEffect(() => {
     if (!libraryLoading) performance.mark('valor:library-ready');
   }, [libraryLoading]);
@@ -927,6 +988,11 @@ export function App() {
         return;
       }
       activeAudioUrlRef.current = src;
+      if (crossfadeSwitchRef.current) fadeInMain(audio, getPlayback().crossfadeSec);
+      else cancelCrossfade(audio);
+      crossfadeFromRef.current = null;
+      selectedTrackIdRef.current = trackId;
+      applyLevel(trackId);
       audio.src = src;
       audio.currentTime = 0;
       setCurrentTimeSec(0);
@@ -951,7 +1017,7 @@ export function App() {
         setIsPlaying(false);
       }
     },
-    [importedViews, endListening, isElectronApp],
+    [importedViews, endListening, isElectronApp, applyLevel],
   );
 
   const playQueue = useCallback(
@@ -1074,6 +1140,7 @@ export function App() {
   const handleSeek = (timeSec: number) => {
     const audio = audioRef.current;
     if (!audio || !activeTrack || activeTrack.source !== 'imported') return;
+    cancelCrossfade(audio);
     audio.currentTime = timeSec;
     setCurrentTimeSec(timeSec);
   };
@@ -1120,8 +1187,34 @@ export function App() {
     const audio = audioRef.current;
     if (!audio) return;
 
+    const maybeCrossfade = () => {
+      const sec = getPlayback().crossfadeSec;
+      if (!sec || audio.paused || !isElectronApp || crossfadeFromRef.current === audio.src) return;
+      const d = audio.duration;
+      if (!Number.isFinite(d) || d < sec * 2 + 1 || d - audio.currentTime > sec + 0.3) return;
+      if (sleepTimerRef.current?.kind === 'track') return; // that timer stops at the end of this song
+      const q = queueRef.current;
+      const next = step(q, 1, true);
+      const nextId = next ? currentId(next) : null;
+      if (!nextId || nextId === currentId(q)) return; // end of queue or repeat-one: no crossfade
+      crossfadeFromRef.current = audio.src;
+      const from = audio.src;
+      prefetchLevel(nextId);
+      void startTail(audio, sec).then((ok) => {
+        if (!ok) return; // falls back to the normal end-of-track change
+        if (audio.src !== from || audio.paused || audio.ended) {
+          cancelCrossfade(audio);
+          return;
+        }
+        crossfadeSwitchRef.current = true;
+        handleStepTrack(1, true);
+        audio.addEventListener('playing', () => (crossfadeSwitchRef.current = false), { once: true });
+      });
+    };
+
     const onTimeUpdate = () => {
       setCurrentTimeSec(audio.currentTime || 0);
+      maybeCrossfade();
       const track = activeTrackRef.current;
       if (audio.paused || !track || track.source !== 'imported') return;
       const seg = listeningRef.current;
@@ -1156,7 +1249,11 @@ export function App() {
       }
       handleStepTrack(1, true);
     };
+    const onSeeking = () => {
+      if (!crossfadeSwitchRef.current) cancelCrossfade(audio);
+    };
     const onPause = () => {
+      if (!crossfadeSwitchRef.current) cancelCrossfade(audio);
       setIsPlaying(false);
       endListening();
       persistPlayer();
@@ -1190,6 +1287,7 @@ export function App() {
 
     audio.addEventListener('timeupdate', onTimeUpdate);
     audio.addEventListener('seeked', onSeeked);
+    audio.addEventListener('seeking', onSeeking);
     audio.addEventListener('ended', onEnded);
     audio.addEventListener('pause', onPause);
     audio.addEventListener('play', onPlay);
@@ -1199,13 +1297,23 @@ export function App() {
     return () => {
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('seeked', onSeeked);
+      audio.removeEventListener('seeking', onSeeking);
       audio.removeEventListener('ended', onEnded);
       audio.removeEventListener('pause', onPause);
       audio.removeEventListener('play', onPlay);
       audio.removeEventListener('loadedmetadata', onLoadedMetadata);
       audio.removeEventListener('error', onError);
     };
-  }, [handleStepTrack, endListening, applyDuration, stopAtEnd, persistPlayer]);
+  }, [handleStepTrack, endListening, applyDuration, stopAtEnd, persistPlayer, isElectronApp, prefetchLevel]);
+
+  // Re-level when leveling is switched or the current song's adjustment changes.
+  const currentGain = selectedTrackId ? gainOf(selectedTrackId) : null;
+  useEffect(() => {
+    applyLevel(selectedTrackId);
+  }, [applyLevel, selectedTrackId, playback.leveling, currentGain]);
+  useEffect(() => {
+    if (playback.crossfadeSec === 0 && audioRef.current) cancelCrossfade(audioRef.current);
+  }, [playback.crossfadeSec]);
 
   // Saves the queue and position (restored on next launch, without autoplay).
   useEffect(() => {
@@ -1991,7 +2099,7 @@ export function App() {
       searchInputRef.current?.focus();
       return;
     }
-    if (typing || nameDialog || settingsOpen || editTrackId) return;
+    if (typing || nameDialog || settingsOpen || editTrackId || detailsTrackId) return;
     const onButton = Boolean(el && (el.tagName === 'BUTTON' || el.getAttribute('role') === 'button'));
     if (e.key === ' ' && !e.ctrlKey && !onButton) {
       e.preventDefault();
@@ -2054,6 +2162,35 @@ export function App() {
       if (success) setStatusBanner({ tone: 'info', message: success });
     } catch (err) {
       setStatusBanner({ tone: 'error', message: `${failure}: ${errText(err)}` });
+    }
+  };
+
+  /** .m3u8 / .m3u in: a new playlist of the songs that match the library; the rest is listed, nothing is changed on disk. */
+  const handleImportPlaylistFile = async () => {
+    try {
+      const r = await importPlaylistFile();
+      if (!r) return;
+      setPlaylists(await getPlaylists());
+      const unmatched = r.unmatched.length;
+      setStatusBanner({
+        tone: unmatched ? 'error' : 'info',
+        message:
+          r.matched === 0
+            ? `No songs in that playlist are in your library, so no playlist was created (${unmatched} not found).`
+            : `Imported "${r.name}" with ${r.matched} song${r.matched === 1 ? '' : 's'}${unmatched ? `. ${unmatched} not found in your library and skipped` : ''}.`,
+        details: unmatched ? [...r.unmatched.slice(0, 12), ...(unmatched > 12 ? [`…and ${unmatched - 12} more`] : [])] : undefined,
+      });
+    } catch (err) {
+      setStatusBanner({ tone: 'error', message: `Could not import the playlist: ${errText(err)}` });
+    }
+  };
+
+  const handleExportPlaylistFile = async (pl: Playlist) => {
+    try {
+      const r = await exportPlaylistFile(pl.id);
+      if (r.saved) setStatusBanner({ tone: 'info', message: `Exported "${pl.name}" (${r.count} song${r.count === 1 ? '' : 's'}) to ${r.path}` });
+    } catch (err) {
+      setStatusBanner({ tone: 'error', message: `Could not export the playlist: ${errText(err)}` });
     }
   };
 
@@ -2160,6 +2297,9 @@ export function App() {
             <div className="track-menu-sep" />
             <button type="button" role="menuitem" onClick={() => setEditTrackId(track.id)}>
               Edit details…
+            </button>
+            <button type="button" role="menuitem" onClick={() => setDetailsTrackId(track.id)}>
+              Track details…
             </button>
             <button type="button" role="menuitem" onClick={() => void handleAlbumArt(track.id, false)}>
               Change album artwork…
@@ -2307,7 +2447,7 @@ export function App() {
 
   const sectionLabel =
     activeNav === 'home'
-      ? 'HOME OVERVIEW'
+      ? 'HOME'
       : activeNav === 'albums'
         ? 'ALBUMS'
         : activeNav === 'artists'
@@ -2663,7 +2803,9 @@ export function App() {
               )}
             </div>
             <span className="library-count">
-              {activeNav === 'albums'
+              {activeNav === 'playlists'
+                ? `${playlists.length} playlist${playlists.length === 1 ? '' : 's'}`
+                : activeNav === 'albums'
                 ? `${filteredAlbums.length} ${isUsingDemoFallback ? 'demo albums' : 'albums'}`
                 : activeNav === 'artists'
                   ? `${filteredArtists.length} ${isUsingDemoFallback ? 'demo artists' : 'artists'}`
@@ -2790,9 +2932,16 @@ export function App() {
                     <>
                       <div className="playlists-head">
                         <p>Playlists only reference songs in your library. Deleting a playlist never deletes music.</p>
-                        <button type="button" className="playlist-btn is-primary" onClick={() => handleNewPlaylist()}>
-                          <PlusIcon size={12} /> New playlist
-                        </button>
+                        <span className="playlists-head-actions">
+                          {isElectronApp && (
+                            <button type="button" className="playlist-btn" onClick={() => void handleImportPlaylistFile()}>
+                              Import playlist…
+                            </button>
+                          )}
+                          <button type="button" className="playlist-btn is-primary" onClick={() => handleNewPlaylist()}>
+                            <PlusIcon size={12} /> New playlist
+                          </button>
+                        </span>
                       </div>
                       {playlists.length === 0 ? (
                         <div className="empty-state">
@@ -2823,7 +2972,7 @@ export function App() {
                           ← All playlists
                         </button>
                         <h3>{activePlaylist.name}</h3>
-                        <span className="library-count">{playlistTracks.length} songs</span>
+                        <span className="library-count">{playlistTracks.length} song{playlistTracks.length === 1 ? '' : 's'}</span>
                         <span className="playlists-head-actions">
                           <button
                             type="button"
@@ -2839,6 +2988,16 @@ export function App() {
                           <button type="button" className="playlist-btn" onClick={() => handleRenamePlaylist(activePlaylist)}>
                             Rename
                           </button>
+                          {isElectronApp && (
+                            <button
+                              type="button"
+                              className="playlist-btn"
+                              disabled={activePlaylist.trackIds.length === 0}
+                              onClick={() => void handleExportPlaylistFile(activePlaylist)}
+                            >
+                              Export…
+                            </button>
+                          )}
                           <button type="button" className="playlist-btn is-danger" onClick={() => handleDeletePlaylist(activePlaylist)}>
                             Delete
                           </button>
@@ -2923,7 +3082,8 @@ export function App() {
                             <span>{album.artistName}</span>
                             <small>
                               {album.year} · {album.trackCount}{' '}
-                              {album.source === 'mock' ? 'demo tracks' : 'tracks'}
+                              {album.source === 'mock' ? 'demo ' : ''}
+                              {album.trackCount === 1 ? 'track' : 'tracks'}
                             </small>
                           </div>
                         </button>
@@ -2991,6 +3151,15 @@ export function App() {
             <span>Valor copies them into its media folder. Folders: use Import Folder.</span>
           </div>
         </div>
+      )}
+      {detailsTrackId && (
+        <TrackDetails
+          trackId={detailsTrackId}
+          title={importedViews.find((v) => v.record.id === detailsTrackId)?.record.title ?? ''}
+          gainDb={gainOf(detailsTrackId)}
+          onClose={() => setDetailsTrackId(null)}
+          onGainSaved={() => void refreshLibrary()}
+        />
       )}
       {editTrackId && (
         <MetadataEditor trackId={editTrackId} onClose={() => setEditTrackId(null)} onSaved={() => void refreshLibrary()} />

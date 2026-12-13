@@ -19,6 +19,7 @@ import type {
   ProgressEvent,
   RemoveTrackResult,
   SpotifyStatus,
+  TrackDetails,
   TrackMetadata,
   TrackRow,
   ValorAPI,
@@ -43,7 +44,7 @@ function desktop(): ValorAPI {
   return api;
 }
 
-export type { MetadataField, TrackMetadata };
+export type { MetadataField, TrackDetails, TrackMetadata };
 export type { AppInfo, ImportResult, ListeningStats, MigrationResult, PlayerState, Playlist, Preferences, ProgressEvent, RemoveTrackResult, SpotifyStatus, TrackRow, WallpaperInfo };
 
 export function nextRequestId(prefix: string): string {
@@ -63,6 +64,10 @@ export const getDesktopTracks = () => desktop().getTracks();
 export const removeLibraryTrack = (id: string) => desktop().removeTrack(id);
 export const undoRemoveTrack = (token: string) => desktop().undoRemoveTrack(token);
 export const getTrackMetadata = (id: string) => desktop().getTrackMetadata(id);
+export const getTrackDetails = (id: string) => desktop().getTrackDetails(id);
+export const getReplayGain = (id: string) => desktop().getReplayGain(id);
+export const exportPlaylistFile = (id: string) => desktop().exportPlaylist(id);
+export const importPlaylistFile = () => desktop().importPlaylist();
 export const saveTrackMetadata = (id: string, edits: Partial<Record<MetadataField, string | number | null>>) =>
   desktop().saveTrackMetadata(id, edits);
 export const getPathForFile = (file: File) => desktop().getPathForFile(file);

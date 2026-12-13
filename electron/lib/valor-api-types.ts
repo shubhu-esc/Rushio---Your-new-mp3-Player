@@ -36,6 +36,8 @@ export interface TrackRow {
   year: string | null;
   genre: string | null;
   trackNo: number | null;
+  /** Per-track volume adjustment in dB (volume leveling); null = none. */
+  gainDb: number | null;
   /** True when the file is a copy Valor made inside its managed folder. */
   isManaged: boolean;
   isAvailable: boolean;
@@ -65,6 +67,8 @@ export interface Preferences {
   volume: number; // 0-1
   /** 6-band equalizer: on/off, preset id (or 'custom') and band gains in dB (-12..12). */
   equalizer: { enabled: boolean; preset: string; gains: number[] };
+  /** Volume leveling (ReplayGain + per-track adjustment) and crossfade on automatic track changes (0 = off). */
+  playback: { leveling: boolean; crossfadeSec: number };
 }
 
 export interface WallpaperInfo {
@@ -126,6 +130,14 @@ export interface ProgressEvent {
   fileName: string;
 }
 
+export interface PlaylistImportResult {
+  playlistId: string;
+  name: string;
+  matched: number;
+  /** Entries that could not be resolved to a library song, as written in the file. */
+  unmatched: string[];
+}
+
 export interface RemoveTrackResult {
   removed: boolean;
   deletedCopy: boolean;
@@ -135,7 +147,23 @@ export interface RemoveTrackResult {
   undoToken?: string;
 }
 
-export type MetadataField = 'title' | 'artist' | 'album' | 'year' | 'genre' | 'trackNo';
+export type MetadataField = 'title' | 'artist' | 'album' | 'year' | 'genre' | 'trackNo' | 'gainDb';
+
+export interface TrackDetails {
+  format?: string;
+  codec?: string;
+  sampleRate?: number;
+  channels?: number;
+  bitsPerSample?: number;
+  bitrateKbps?: number;
+  bitrateKind?: 'constant' | 'average';
+  fileSize?: number;
+  filePath: string;
+  isManaged: boolean;
+  available: boolean;
+  replayGainDb?: number;
+  replayGainPeak?: number;
+}
 export interface TrackMetadata {
   /** The user's corrections; null = not edited. */
   edits: Record<MetadataField, string | number | null>;
@@ -196,6 +224,11 @@ export interface ValorAPI {
   getTrackMetadata: (trackId: string) => Promise<TrackMetadata>;
   /** null for a field reverts it. Audio files are never modified. */
   saveTrackMetadata: (trackId: string, edits: Partial<Record<MetadataField, string | number | null>>) => Promise<boolean>;
+  getTrackDetails: (trackId: string) => Promise<TrackDetails>;
+  /** ReplayGain from the file's tags (read once per session); null when untagged or unreadable. */
+  getReplayGain: (trackId: string) => Promise<{ gainDb: number; peak: number | null } | null>;
+  exportPlaylist: (playlistId: string) => Promise<{ saved: boolean; path?: string; count?: number }>;
+  importPlaylist: () => Promise<PlaylistImportResult | null>;
   getCloseToTray: () => Promise<boolean>;
   setCloseToTray: (on: boolean) => Promise<boolean>;
   /** Tray menu commands: 'playPause' | 'next'. */
