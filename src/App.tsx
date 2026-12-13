@@ -2615,60 +2615,6 @@ export function App() {
           </div>
         </header>
 
-        {/* Import actions: a row under the header on small windows, the left-strip column on large ones. */}
-        <div className="import-actions" role="group" aria-label="Add music">
-          <button
-            type="button"
-            className="import-btn is-primary"
-            disabled={Boolean(importProgress)}
-            onClick={() => {
-              if (isElectronApp) {
-                void handleDesktopImport(false);
-              } else {
-                fileInputRef.current?.click();
-              }
-            }}
-          >
-            Import music
-          </button>
-          <button
-            type="button"
-            className="import-btn"
-            disabled={Boolean(importProgress)}
-            onClick={() => {
-              if (isElectronApp) {
-                void handleDesktopImport(true);
-              } else {
-                folderInputRef.current?.click();
-              }
-            }}
-          >
-            Import folder
-          </button>
-          {isElectronApp && (
-            <button
-              type="button"
-              className="import-btn"
-              disabled={Boolean(importProgress)}
-              onClick={handleOpenYouTubeDialog}
-              title="Download one YouTube video's audio as MP3 (needs yt-dlp and ffmpeg)"
-            >
-              From YouTube
-            </button>
-          )}
-          {isElectronApp && (
-            <button
-              type="button"
-              className="import-btn"
-              disabled={Boolean(importProgress)}
-              onClick={handleOpenSpotifyDialog}
-              title="Download a Spotify song, album or playlist as MP3 (audio matched on YouTube; needs yt-dlp and ffmpeg)"
-            >
-              From Spotify
-            </button>
-          )}
-        </div>
-
         {/* Folders (import sources) + Equalizer */}
         <div className="top-tools">
           <FoldersPanel
@@ -2872,6 +2818,58 @@ export function App() {
               )}
             </div>
 
+            <div className="import-actions" role="group" aria-label="Add music">
+              <button
+                type="button"
+                className="import-btn is-primary"
+                disabled={Boolean(importProgress)}
+                onClick={() => {
+                  if (isElectronApp) {
+                    void handleDesktopImport(false);
+                  } else {
+                    fileInputRef.current?.click();
+                  }
+                }}
+              >
+                Import music
+              </button>
+              <button
+                type="button"
+                className="import-btn"
+                disabled={Boolean(importProgress)}
+                onClick={() => {
+                  if (isElectronApp) {
+                    void handleDesktopImport(true);
+                  } else {
+                    folderInputRef.current?.click();
+                  }
+                }}
+              >
+                Import folder
+              </button>
+              {isElectronApp && (
+                <button
+                  type="button"
+                  className="import-btn"
+                  disabled={Boolean(importProgress)}
+                  onClick={handleOpenYouTubeDialog}
+                  title="Download one YouTube video's audio as MP3 (needs yt-dlp and ffmpeg)"
+                >
+                  From YouTube
+                </button>
+              )}
+              {isElectronApp && (
+                <button
+                  type="button"
+                  className="import-btn"
+                  disabled={Boolean(importProgress)}
+                  onClick={handleOpenSpotifyDialog}
+                  title="Download a Spotify song, album or playlist as MP3 (audio matched on YouTube; needs yt-dlp and ffmpeg)"
+                >
+                  From Spotify
+                </button>
+              )}
+            </div>
             <span className="library-count">
               {activeNav === 'playlists'
                 ? `${playlists.length} playlist${playlists.length === 1 ? '' : 's'}`
