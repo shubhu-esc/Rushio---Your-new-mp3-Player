@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { applyEq, DEFAULT_EQ, EQ_BANDS, EQ_MAX_DB, EQ_PRESETS, sanitizeEq, type EqSettings } from '../audio/equalizer';
 import { getAppPreferences, saveAppPreferences } from '../storage/storageService';
+import { ChevronDownIcon } from './Icons';
+import { usePanelOpen } from './usePanelOpen';
 import './Equalizer.css';
 
 interface EqualizerProps {
@@ -12,6 +14,7 @@ const fmt = (db: number) => `${db > 0 ? '+' : ''}${db} dB`;
 export function Equalizer({ audioRef }: EqualizerProps) {
   const [eq, setEq] = useState<EqSettings>(DEFAULT_EQ);
   const loaded = useRef(false);
+  const [open, toggle] = usePanelOpen('equalizer');
 
   useEffect(() => {
     void getAppPreferences().then((p) => {
@@ -37,9 +40,13 @@ export function Equalizer({ audioRef }: EqualizerProps) {
     });
 
   return (
-    <section className={`eq-panel ${eq.enabled ? '' : 'is-bypassed'}`} aria-label="Equalizer">
+    <section className={`eq-panel ${eq.enabled ? '' : 'is-bypassed'} ${open ? 'is-open' : ''}`} aria-label="Equalizer">
       <div className="eq-head">
-        <h2 className="tool-title">Equalizer</h2>
+        <button type="button" className="tool-head" aria-expanded={open} onClick={toggle}>
+          <h2 className="tool-title">Equalizer</h2>
+          <span className="tool-summary">{EQ_PRESETS[eq.preset]?.label ?? 'Custom'}</span>
+          <ChevronDownIcon size={14} className="tool-chevron" />
+        </button>
         <label className="eq-switch" title={eq.enabled ? 'Turn equalizer off (bypass)' : 'Turn equalizer on'}>
           <input
             type="checkbox"
@@ -51,6 +58,8 @@ export function Equalizer({ audioRef }: EqualizerProps) {
           {eq.enabled ? 'On' : 'Off'}
         </label>
       </div>
+      {open && (
+      <>
       <div className="eq-controls">
         <select
           className="eq-preset"
@@ -96,6 +105,8 @@ export function Equalizer({ audioRef }: EqualizerProps) {
           </label>
         ))}
       </div>
+      </>
+      )}
     </section>
   );
 }

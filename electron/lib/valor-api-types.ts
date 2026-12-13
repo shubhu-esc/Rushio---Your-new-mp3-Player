@@ -32,6 +32,10 @@ export interface TrackRow {
   isFavorite: boolean;
   /** Import source: the imported folder's name, "Individual imports", "YouTube", "Spotify · <list>"… */
   importGroup: string;
+  /** Only set when the user entered them in the metadata editor. */
+  year: string | null;
+  genre: string | null;
+  trackNo: number | null;
   /** True when the file is a copy Valor made inside its managed folder. */
   isManaged: boolean;
   isAvailable: boolean;
@@ -46,6 +50,8 @@ export interface ImportResult {
   errors: string[];
   /** Extra information for the user, e.g. a Spotify playlist that was only partly readable. */
   note?: string;
+  /** Per-file outcome (file name only, never the path). */
+  files?: Array<{ name: string; status: 'imported' | 'duplicate' | 'unsupported' | 'failed'; message?: string }>;
 }
 
 export interface Preferences {
@@ -125,6 +131,16 @@ export interface RemoveTrackResult {
   deletedCopy: boolean;
   cancelled: boolean;
   error?: string;
+  /** Set when only the library entry was removed; pass to undoRemoveTrack within 2 minutes. */
+  undoToken?: string;
+}
+
+export type MetadataField = 'title' | 'artist' | 'album' | 'year' | 'genre' | 'trackNo';
+export interface TrackMetadata {
+  /** The user's corrections; null = not edited. */
+  edits: Record<MetadataField, string | number | null>;
+  /** What revert goes back to: imported title/artist/album, and year/genre/track number from the file's tags. */
+  original: Record<MetadataField, string | number | null>;
 }
 
 export interface Playlist {
@@ -172,6 +188,18 @@ export interface ValorAPI {
   downloadYouTube: (requestId: string, url: string) => Promise<ImportResult>;
   /** Spotify song/album/playlist: reads the track list and downloads matching audio from YouTube. */
   downloadSpotify: (requestId: string, link: string) => Promise<ImportResult>;
+  /** Paths of files dropped on the window (from getPathForFile), through the normal importer. */
+  importPaths: (requestId: string, paths: string[]) => Promise<ImportResult>;
+  /** The real path of a dropped File (Electron webUtils); '' for non-file items. */
+  getPathForFile: (file: File) => string;
+  undoRemoveTrack: (token: string) => Promise<{ restored: boolean; error?: string }>;
+  getTrackMetadata: (trackId: string) => Promise<TrackMetadata>;
+  /** null for a field reverts it. Audio files are never modified. */
+  saveTrackMetadata: (trackId: string, edits: Partial<Record<MetadataField, string | number | null>>) => Promise<boolean>;
+  getCloseToTray: () => Promise<boolean>;
+  setCloseToTray: (on: boolean) => Promise<boolean>;
+  /** Tray menu commands: 'playPause' | 'next'. */
+  onTrayAction: (listener: (action: string) => void) => () => void;
   getSpotifyStatus: () => Promise<SpotifyStatus>;
   /** Opens Spotify's sign-in page in the browser and waits (up to 5 minutes) for approval. */
   connectSpotify: (clientId: string) => Promise<SpotifyStatus>;

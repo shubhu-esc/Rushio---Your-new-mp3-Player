@@ -11,6 +11,7 @@ import type {
   ImportResult,
   ListeningSegment,
   ListeningStats,
+  MetadataField,
   MigrationResult,
   PlayerState,
   Playlist,
@@ -18,6 +19,7 @@ import type {
   ProgressEvent,
   RemoveTrackResult,
   SpotifyStatus,
+  TrackMetadata,
   TrackRow,
   ValorAPI,
   WallpaperInfo,
@@ -41,6 +43,7 @@ function desktop(): ValorAPI {
   return api;
 }
 
+export type { MetadataField, TrackMetadata };
 export type { AppInfo, ImportResult, ListeningStats, MigrationResult, PlayerState, Playlist, Preferences, ProgressEvent, RemoveTrackResult, SpotifyStatus, TrackRow, WallpaperInfo };
 
 export function nextRequestId(prefix: string): string {
@@ -58,6 +61,14 @@ export const chooseLibraryFolder = () => desktop().chooseLibraryFolder();
 export const openLibraryFolder = () => desktop().openLibraryFolder();
 export const getDesktopTracks = () => desktop().getTracks();
 export const removeLibraryTrack = (id: string) => desktop().removeTrack(id);
+export const undoRemoveTrack = (token: string) => desktop().undoRemoveTrack(token);
+export const getTrackMetadata = (id: string) => desktop().getTrackMetadata(id);
+export const saveTrackMetadata = (id: string, edits: Partial<Record<MetadataField, string | number | null>>) =>
+  desktop().saveTrackMetadata(id, edits);
+export const getPathForFile = (file: File) => desktop().getPathForFile(file);
+export const getCloseToTray = () => desktop().getCloseToTray();
+export const setCloseToTray = (on: boolean) => desktop().setCloseToTray(on);
+export const onTrayAction = (listener: (action: string) => void) => desktop().onTrayAction(listener);
 export const relinkTrack = (id: string) => desktop().relinkTrack(id);
 export const updateTrackDuration = (id: string, sec: number) => desktop().updateDuration(id, sec);
 export const getDesktopWallpaper = () => desktop().getWallpaper();
@@ -112,6 +123,8 @@ async function withProgress<T>(requestId: string, onProgress: (p: ProgressEvent)
 
 export const importFiles = (requestId: string, onProgress: (p: ProgressEvent) => void) =>
   withProgress(requestId, onProgress, () => desktop().importFiles(requestId));
+export const importPaths = (requestId: string, paths: string[], onProgress: (p: ProgressEvent) => void) =>
+  withProgress(requestId, onProgress, () => desktop().importPaths(requestId, paths));
 export const importFolder = (requestId: string, onProgress: (p: ProgressEvent) => void) =>
   withProgress(requestId, onProgress, () => desktop().importFolder(requestId));
 export const downloadFromYouTube = (requestId: string, url: string, onProgress: (p: ProgressEvent) => void) =>

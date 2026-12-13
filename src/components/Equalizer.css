@@ -1,14 +1,57 @@
 .eq-panel,
 .folders-panel {
   min-width: 0;
-  padding: 14px 16px;
-  border-radius: 22px;
+  padding: 10px 14px;
+  border-radius: 20px;
   background: var(--surface-card, rgba(14, 30, 30, 0.72));
   border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
   backdrop-filter: blur(14px);
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+/* Collapsible header: title, one-line summary, chevron */
+.tool-head {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tool-head:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+.tool-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.tool-chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: transform 0.2s ease;
+}
+
+.is-open > .tool-head .tool-chevron,
+.is-open > .eq-head .tool-chevron {
+  transform: rotate(180deg);
 }
 
 .tool-title {
@@ -126,7 +169,7 @@
   writing-mode: vertical-lr;
   direction: rtl;
   width: 22px;
-  height: 80px;
+  height: 64px;
   margin: 0;
   accent-color: var(--accent-primary);
   cursor: pointer;
@@ -156,7 +199,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 164px;
+  max-height: 132px;
   overflow-y: auto;
 }
 
@@ -208,6 +251,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 16px;
+  align-items: start;
 }
 
 @media (max-width: 620px) {

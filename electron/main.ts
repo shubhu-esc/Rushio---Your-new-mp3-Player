@@ -1,9 +1,10 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, type IpcMainInvokeEvent, type IpcMainEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, screen, shell, Tray, type IpcMainInvokeEvent, type IpcMainEvent } from 'electron';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  getImportedText, getTrackEdits, restoreTrack, sanitizeEdits, saveTrackEdits, snapshotTrack, type TrackSnapshot,
   albumExists, backfillImportGroups, clearAlbumArt, deleteSetting, INDIVIDUAL_GROUP, getAlbumArtFile, hasTitleArtist, createPlaylist, deletePlaylist, flushDb, getPlayerState, getPlaylists,
   renamePlaylist, sanitizePlayerState, setAlbumArt, setFavorite, setPlayerState, setPlaylistTracks,
   clearWallpaperRow, deleteTrack, getDbPath, getListeningStats, getPreferences, getSetting,
@@ -17,6 +18,7 @@ import {
 import { countOutcome, installWallpaper, readExportManifest, runMigration, type ExportManifest } from './lib/migration';
 import { parseAudioFile } from './lib/metadataParser';
 import { handleValorProtocol, registerValorScheme } from './lib/protocol';
+import { MIN_H, MIN_W, placeWindow } from './lib/windowPlacement';
 import { canonicalYouTubeUrl, downloadAudio, findTool, INSTALL_HINT } from './lib/youtube';
 import { fetchPlaylistViaApi, fetchSpotifyList, parseSpotifyLink, youtubeSearchFor, type SpotifyList } from './lib/spotify';
 import { apiGet, authorizeUrl, exchangeCode, isClientId, pkcePair, REDIRECT_PORT, REDIRECT_URI, refreshTokens, SpotifyApiError, waitForCallback, type Tokens } from './lib/spotifyAuth';
@@ -47,21 +49,99 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
+    if (mainWindow) showWindow();
   });
 }
 
 registerValorScheme();
 
+
+function savedWindowState(): { x?: number; y?: number; width?: number; height?: number; maximized?: boolean } | null {
+  try {
+    const v = JSON.parse(getSetting('windowState') ?? 'null') as Record<string, unknown> | null;
+    if (!v || typeof v !== 'object') return null;
+    const n = (k: string) => (typeof v[k] === 'number' && Number.isFinite(v[k]) ? (v[k] as number) : undefined);
+    return { x: n('x'), y: n('y'), width: n('width'), height: n('height'), maximized: v.maximized === true };
+  } catch {
+    return null;
+  }
+}
+
+function saveWindowState(): void {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized()) return;
+  setSetting('windowState', JSON.stringify({ ...mainWindow.getNormalBounds(), maximized: mainWindow.isMaximized() }));
+}
+
+/* ---------------------------------------------------- optional tray */
+
+let tray: Tray | null = null;
+let quitting = false;
+const closeToTray = () => getSetting('closeToTray') === '1';
+
+/** 32x32 red-vinyl tray icon drawn in code (BGRA), so no image file is needed. */
+function trayImage(): Electron.NativeImage {
+  const size = 32;
+  const buf = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const d = Math.hypot(x - 15.5, y - 15.5);
+      const i = (y * size + x) * 4;
+      const [b, g, r, a] = d > 15 ? [0, 0, 0, 0] : d < 3 ? [20, 18, 18, 255] : d < 7 ? [236, 238, 240, 255] : [72, 78, 232, 255];
+      buf[i] = b; buf[i + 1] = g; buf[i + 2] = r; buf[i + 3] = a;
+    }
+  }
+  return nativeImage.createFromBitmap(buf, { width: size, height: size });
+}
+
+function showWindow(): void {
+  if (!mainWindow) return createWindow();
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function updateTray(): void {
+  if (closeToTray() && !tray) {
+    tray = new Tray(trayImage());
+    tray.setToolTip('Valor');
+    const send = (action: string) => mainWindow?.webContents.send('valor:tray', action);
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Show Valor', click: showWindow },
+      { type: 'separator' },
+      { label: 'Play / Pause', click: () => send('playPause') },
+      { label: 'Next track', click: () => send('next') },
+      { type: 'separator' },
+      {
+        label: 'Quit Valor',
+        click: () => {
+          quitting = true;
+          app.quit();
+          // Safety net: one unreproduced test run stayed alive after quit. Save the DB, then force the exit.
+          setTimeout(() => {
+            flushDb();
+            app.exit(0);
+          }, 3000);
+        },
+      },
+    ]));
+    tray.on('click', showWindow);
+  } else if (!closeToTray() && tray) {
+    tray.destroy();
+    tray = null;
+  }
+}
+
+app.on('before-quit', () => {
+  quitting = true;
+});
+
 function createWindow(): void {
+  const saved = savedWindowState();
+  const placed = placeWindow(saved, screen.getAllDisplays().map((d) => d.workArea), screen.getPrimaryDisplay().workArea);
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 720,
-    minHeight: 560,
+    ...placed,
+    minWidth: MIN_W,
+    minHeight: MIN_H,
     title: 'Valor',
     backgroundColor: '#0d110b',
     show: false,
@@ -75,7 +155,22 @@ function createWindow(): void {
     },
   });
   mainWindow.removeMenu();
+  if (saved?.maximized) mainWindow.maximize();
   mainWindow.once('ready-to-show', () => mainWindow?.show());
+  let saveTimer: NodeJS.Timeout | undefined;
+  const saveSoon = () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveWindowState, 500);
+  };
+  mainWindow.on('resize', saveSoon);
+  mainWindow.on('move', saveSoon);
+  mainWindow.on('close', (event) => {
+    saveWindowState();
+    if (closeToTray() && !quitting) {
+      event.preventDefault(); // keeps playing in the tray; Quit in the tray menu exits fully
+      mainWindow?.hide();
+    }
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -101,6 +196,7 @@ app.whenReady().then(async () => {
   }
   handleValorProtocol();
   createWindow();
+  updateTray();
   void regenerateMissingCovers();
 });
 
@@ -177,6 +273,14 @@ handle('app:chooseLibraryFolder', async () => {
   return appInfo();
 });
 
+handle('app:getCloseToTray', () => closeToTray());
+
+handle('app:setCloseToTray', (on) => {
+  setSetting('closeToTray', on === true ? '1' : '0');
+  updateTray();
+  return closeToTray();
+});
+
 handle('app:openLibraryFolder', async () => {
   await fs.promises.mkdir(libraryFolder(), { recursive: true });
   await shell.openPath(libraryFolder());
@@ -200,8 +304,11 @@ async function runImport(requestId: string, files: Array<{ source: string; destD
       result.cancelled = true;
       break;
     }
-    progress(requestId, i + 1, files.length, path.basename(files[i].source));
-    countOutcome(result, await ingestAudio(files[i].source, files[i].destDir, coverCacheDir, { group }));
+    const name = path.basename(files[i].source);
+    progress(requestId, i + 1, files.length, name);
+    const outcome = await ingestAudio(files[i].source, files[i].destDir, coverCacheDir, { group });
+    countOutcome(result, outcome);
+    (result.files ??= []).push({ name, status: outcome.status, message: 'message' in outcome ? outcome.message : undefined });
   }
   cancelled.delete(requestId);
   return result;
@@ -216,6 +323,36 @@ handle('library:importFiles', async (requestId) => {
   });
   if (res.canceled || res.filePaths.length === 0) return null;
   return runImport(id, res.filePaths.map((source) => ({ source, destDir: musicDir() })), INDIVIDUAL_GROUP);
+});
+
+/** Files dropped onto the window (paths from Electron's webUtils in the preload). Same importer as Import Music. */
+handle('library:importPaths', async (requestId, rawPaths) => {
+  const id = str(requestId);
+  if (!Array.isArray(rawPaths) || rawPaths.length === 0 || rawPaths.length > 5000) throw new Error('Invalid file list');
+  const accepted: string[] = [];
+  const skipped: NonNullable<ImportResult['files']> = [];
+  for (const p of rawPaths) {
+    if (typeof p !== 'string' || p.length > 1000 || !path.isAbsolute(p)) throw new Error('Invalid file list');
+    const name = path.basename(p);
+    const st = await fs.promises.stat(p).catch(() => null);
+    if (!st) skipped.push({ name, status: 'failed', message: `${name}: file not found` });
+    else if (st.isDirectory()) skipped.push({ name, status: 'unsupported', message: `${name}: folders cannot be dropped. Use Import Folder for whole folders.` });
+    else if (!st.isFile()) skipped.push({ name, status: 'unsupported', message: `${name}: not a regular file` });
+    else if (isInside(libraryFolder(), p)) skipped.push({ name, status: 'duplicate', message: `${name}: already in Valor's media folder` });
+    else accepted.push(p);
+  }
+  const result: ImportResult = accepted.length
+    ? await runImport(id, accepted.map((source) => ({ source, destDir: musicDir() })), INDIVIDUAL_GROUP)
+    : { imported: 0, duplicates: 0, unsupported: 0, failed: 0, cancelled: false, errors: [] };
+  for (const f of skipped) {
+    if (f.status === 'duplicate') result.duplicates += 1;
+    else {
+      result[f.status as 'failed' | 'unsupported'] += 1;
+      result.errors.push(f.message as string);
+    }
+  }
+  result.files = [...(result.files ?? []), ...skipped];
+  return result;
 });
 
 handle('library:importFolder', async (requestId) => {
@@ -266,9 +403,10 @@ handle('library:removeTrack', async (trackId) => {
   });
   if (response === buttons.length - 1) return { removed: false, deletedCopy: false, cancelled: true };
   const paths = getTrackPaths(id);
+  const snapshot = snapshotTrack(id);
   deleteTrack(id);
-  if (paths?.coverPath) await fs.promises.unlink(paths.coverPath).catch(() => {});
   if (canDeleteCopy && response === 1) {
+    if (paths?.coverPath) await fs.promises.unlink(paths.coverPath).catch(() => {});
     try {
       await shell.trashItem(track.filePath);
       return { removed: true, deletedCopy: true, cancelled: false };
@@ -276,8 +414,55 @@ handle('library:removeTrack', async (trackId) => {
       return { removed: true, deletedCopy: false, cancelled: false, error: `Removed from library, but the copy could not be deleted: ${(err as Error).message}` };
     }
   }
-  return { removed: true, deletedCopy: false, cancelled: false };
+  // Library entry only: the audio file is untouched, and the entry can be put back for a while.
+  return { removed: true, deletedCopy: false, cancelled: false, undoToken: snapshot ? keepForUndo(snapshot, paths?.coverPath ?? null) : undefined };
 });
+
+const UNDO_MS = 2 * 60_000;
+const undoable = new Map<string, { snap: TrackSnapshot; coverPath: string | null; timer: NodeJS.Timeout }>();
+
+/** Holds a removed entry for UNDO_MS; its cached cover is only deleted once undo is no longer possible. */
+function keepForUndo(snap: TrackSnapshot, coverPath: string | null): string {
+  const token = crypto.randomUUID();
+  const timer = setTimeout(() => {
+    undoable.delete(token);
+    if (coverPath) void fs.promises.unlink(coverPath).catch(() => {});
+  }, UNDO_MS);
+  undoable.set(token, { snap, coverPath, timer });
+  return token;
+}
+
+handle('library:undoRemove', (token) => {
+  const entry = undoable.get(str(token));
+  if (!entry) return { restored: false, error: 'This removal can no longer be undone.' };
+  clearTimeout(entry.timer);
+  undoable.delete(str(token));
+  const restored = restoreTrack(entry.snap);
+  return restored ? { restored: true } : { restored: false, error: 'That song is already back in the library.' };
+});
+
+/* ---------------------------------------------------------- metadata */
+
+handle('library:getMetadata', async (trackId) => {
+  const id = str(trackId);
+  const imported = getImportedText(id);
+  const paths = getTrackPaths(id);
+  if (!imported || !paths) throw new Error('Track not found.');
+  // Year, genre and track number are read from the file's tags now (Valor never stored them).
+  let fromFile: { year?: string; genre?: string; trackNo?: number } = {};
+  try {
+    const st = await fs.promises.stat(paths.filePath);
+    fromFile = await parseAudioFile(paths.filePath, path.basename(paths.filePath), st.size);
+  } catch {
+    // file missing: only the imported text values are known
+  }
+  return {
+    edits: getTrackEdits(id),
+    original: { ...imported, year: fromFile.year ?? null, genre: fromFile.genre ?? null, trackNo: fromFile.trackNo ?? null },
+  };
+});
+
+handle('library:saveMetadata', (trackId, edits) => saveTrackEdits(str(trackId), sanitizeEdits(edits)));
 
 handle('library:relinkTrack', async (trackId) => {
   const id = str(trackId);

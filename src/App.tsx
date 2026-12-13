@@ -4,7 +4,6 @@ import { CompactPlayer, type PlayerTrackSummary } from './components/CompactPlay
 import { CoverArt } from './components/CoverArt';
 import {
   ArtistIcon,
-  ChevronRightIcon,
   CloseIcon,
   DiscIcon,
   HeartIcon,
@@ -73,6 +72,10 @@ import {
   downloadFromSpotify,
   cancelOperation as serviceCancelImport,
   removeLibraryTrack,
+  undoRemoveTrack,
+  importPaths as serviceImportPaths,
+  getPathForFile,
+  onTrayAction,
   relinkTrack,
   updateTrackDuration,
   getAppPreferences,
@@ -119,6 +122,8 @@ import {
 } from './utils/mediaSupport';
 import { Equalizer } from './components/Equalizer';
 import { FoldersPanel } from './components/FoldersPanel';
+import { IncrementalList } from './components/IncrementalList';
+import { MetadataEditor } from './components/MetadataEditor';
 import './App.css';
 
 interface LibraryTrack extends PlayerTrackSummary {
@@ -243,6 +248,7 @@ interface StatusBanner {
   tone: 'info' | 'error';
   message: string;
   details?: string[];
+  action?: { label: string; run: () => void };
 }
 
 function usePrefersReducedMotion(): boolean {
@@ -339,6 +345,10 @@ export function App() {
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [importRequestId, setImportRequestId] = useState<string | null>(null);
+  const importRequestIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    importRequestIdRef.current = importRequestId;
+  }, [importRequestId]);
   const [migrationProgress, setMigrationProgress] = useState<{
     current: number;
     total: number;
@@ -356,6 +366,8 @@ export function App() {
   const [libraryLoading, setLibraryLoading] = useState(true);
   const [importProgress, setImportProgress] = useState<ImportProgressState | null>(null);
   const [statusBanner, setStatusBanner] = useState<StatusBanner | null>(null);
+  const [editTrackId, setEditTrackId] = useState<string | null>(null);
+  const [dropActive, setDropActive] = useState(false);
 
   const [customWallpaper, setCustomWallpaper] = useState<ActiveWallpaper | null>(null);
   const [wallpaperNonce, setWallpaperNonce] = useState(0);
@@ -471,6 +483,27 @@ export function App() {
     volume,
     prefsLoaded,
   ]);
+
+  useEffect(() => {
+    const dock = document.querySelector<HTMLElement>('.compact-player');
+    if (!dock) return;
+    const ro = new ResizeObserver(() => {
+      // Player height + its 20px bottom offset + a small gap: rows scroll above this band, never under the player.
+      const band = dock.offsetHeight + 32;
+      document.documentElement.style.setProperty('--dock-band', `${band}px`);
+      document.documentElement.style.setProperty('--dock-space', `${band + 16}px`);
+    });
+    ro.observe(dock);
+    return () => ro.disconnect();
+  }, []);
+
+  // Startup milestones for timing (read with performance.getEntriesByType('mark')); no runtime cost.
+  useEffect(() => {
+    performance.mark('valor:first-render');
+  }, []);
+  useEffect(() => {
+    if (!libraryLoading) performance.mark('valor:library-ready');
+  }, [libraryLoading]);
 
   // Hydrate preferences, library, and wallpaper on startup.
   // Electron: SQLite-backed service (paths only, no media blobs in IndexedDB).
@@ -1236,6 +1269,13 @@ export function App() {
   // Windows media keys / System Media Transport Controls via the Media Session API.
   const actionsRef = useRef({ toggle: () => {}, step: (_d: -1 | 1) => {}, seek: (_s: number) => {} });
   useEffect(() => {
+    if (!isElectronApp) return;
+    return onTrayAction((action) => {
+      if (action === 'playPause') actionsRef.current.toggle();
+      else if (action === 'next') actionsRef.current.step(1);
+    });
+  }, [isElectronApp]);
+  useEffect(() => {
     if (!('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
     const a = () => actionsRef.current;
@@ -1475,16 +1515,15 @@ export function App() {
     setImportedViews(tracksToViews(await getDesktopTracks()));
   }, [isElectronApp]);
 
-  const handleDesktopImport = async (fromFolder: boolean) => {
-    const requestId = nextRequestId(fromFolder ? 'impf' : 'imp');
+  /** Drop / picker share this: run the import, refresh, report. Never starts playback. */
+  const runDesktopImport = async (prefix: string, run: (id: string, onProgress: (p: { current: number; total: number; fileName: string }) => void) => Promise<ImportResult | null>) => {
+    const requestId = nextRequestId(prefix);
     setImportRequestId(requestId);
     const onProgress = (p: { current: number; total: number; fileName: string }) =>
       setImportProgress({ current: p.current, total: p.total, fileName: p.fileName });
     let summary: ImportResult | null;
     try {
-      summary = fromFolder
-        ? await serviceImportFolder(requestId, onProgress)
-        : await serviceImportFiles(requestId, onProgress);
+      summary = await run(requestId, onProgress);
     } catch (err) {
       summary = {
         imported: 0, duplicates: 0, unsupported: 0, failed: 1, cancelled: false,
@@ -1501,12 +1540,73 @@ export function App() {
       setSelectedAlbumFilter(null);
       setSelectedArtistFilter(null);
     }
+    const files = summary.files ?? [];
+    // Per-file list for small drops; the error list otherwise.
+    const details =
+      files.length > 0 && files.length <= 12
+        ? files.map((f) => (f.status === 'imported' ? `✓ ${f.name}` : f.status === 'duplicate' ? `= ${f.name}: already in library` : `✗ ${f.message ?? f.name}`))
+        : summary.errors.slice(0, 8);
     setStatusBanner({
-      tone: summary.failed > 0 ? 'error' : 'info',
+      tone: summary.failed > 0 || summary.unsupported > 0 ? 'error' : 'info',
       message: `${summarizeImport(summary)}. Copies are saved in Valor's media folder; your originals are untouched.`,
-      details: summary.errors.length > 0 ? summary.errors.slice(0, 8) : undefined,
+      details: details.length > 0 ? details : undefined,
     });
   };
+
+  const handleDesktopImport = (fromFolder: boolean) =>
+    runDesktopImport(fromFolder ? 'impf' : 'imp', (id, onProgress) =>
+      fromFolder ? serviceImportFolder(id, onProgress) : serviceImportFiles(id, onProgress),
+    );
+
+  // Files dragged in from Explorer. Folders are reported back by the main process (use Import Folder for those).
+  useEffect(() => {
+    if (!isElectronApp) return;
+    let depth = 0;
+    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+    const enter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth += 1;
+      setDropActive(true);
+    };
+    const over = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = importRequestIdRef.current ? 'none' : 'copy';
+    };
+    const leave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setDropActive(false);
+    };
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setDropActive(false);
+      if (importRequestIdRef.current) {
+        setStatusBanner({ tone: 'error', message: 'An import is already running. Drop the files again when it finishes.' });
+        return;
+      }
+      const paths = Array.from(e.dataTransfer?.files ?? []).map(getPathForFile).filter(Boolean);
+      if (paths.length === 0) {
+        setStatusBanner({ tone: 'error', message: 'Nothing to import: drop audio files from File Explorer.' });
+        return;
+      }
+      void runDesktopImport('drop', (id, onProgress) => serviceImportPaths(id, paths, onProgress));
+    };
+    window.addEventListener('dragenter', enter);
+    window.addEventListener('dragover', over);
+    window.addEventListener('dragleave', leave);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragenter', enter);
+      window.removeEventListener('dragover', over);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('drop', drop);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isElectronApp]);
 
   const handleYouTubeDownload = async (url: string) => {
     const requestId = nextRequestId('yt');
@@ -1627,13 +1727,28 @@ export function App() {
         }
         stopIfActive(trackId);
         setImportedViews((prev) => prev.filter((v) => v.record.id !== trackId));
+        const token = result.undoToken;
         setStatusBanner({
           tone: result.error ? 'error' : 'info',
           message:
             result.error ??
             (result.deletedCopy
               ? `Removed "${target.record.title}" and moved Valor's copy to the Recycle Bin. Your original file was not touched.`
-              : `Removed "${target.record.title}" from the library. Valor's copy is still in the media folder.`),
+              : `Removed "${target.record.title}" from the library. The audio file was not deleted.`),
+          action: token
+            ? {
+                label: 'Undo',
+                run: () =>
+                  void undoRemoveTrack(token).then(async (r) => {
+                    await refreshLibrary();
+                    setStatusBanner(
+                      r.restored
+                        ? { tone: 'info', message: `Restored "${target.record.title}" with its favorites, playlists and edits.` }
+                        : { tone: 'error', message: r.error ?? 'Could not undo.' },
+                    );
+                  }),
+              }
+            : undefined,
         });
         return;
       }
@@ -1876,7 +1991,7 @@ export function App() {
       searchInputRef.current?.focus();
       return;
     }
-    if (typing || nameDialog || settingsOpen) return;
+    if (typing || nameDialog || settingsOpen || editTrackId) return;
     const onButton = Boolean(el && (el.tagName === 'BUTTON' || el.getAttribute('role') === 'button'));
     if (e.key === ' ' && !e.ctrlKey && !onButton) {
       e.preventDefault();
@@ -2043,6 +2158,9 @@ export function App() {
               </button>
             )}
             <div className="track-menu-sep" />
+            <button type="button" role="menuitem" onClick={() => setEditTrackId(track.id)}>
+              Edit details…
+            </button>
             <button type="button" role="menuitem" onClick={() => void handleAlbumArt(track.id, false)}>
               Change album artwork…
             </button>
@@ -2101,15 +2219,15 @@ export function App() {
               accentHex={track.accentHex}
               coverUrl={track.coverUrl}
               alt={`${track.albumTitle} cover`}
-              size={48}
+              size={40}
             />
             <span className="track-play-overlay" aria-hidden="true">
               <PlayIcon size={14} />
             </span>
           </div>
           <div className="track-card-meta">
-            <strong>{track.title}</strong>
-            <span>
+            <strong title={track.title}>{track.title}</strong>
+            <span className="track-subline">
               {isUnavailable ? 'File not located · ' : ''}
               {track.artistName} · {track.albumTitle}
             </span>
@@ -2119,6 +2237,8 @@ export function App() {
               </span>
             )}
           </div>
+          <span className="track-col track-col-artist" title={track.artistName}>{track.artistName}</span>
+          <span className="track-col track-col-album" title={track.albumTitle}>{track.albumTitle}</span>
           <div className="track-card-right">
             <span className={`track-codec ${track.source === 'mock' ? 'is-demo' : ''}`}>
               {track.codecTag}
@@ -2174,6 +2294,16 @@ export function App() {
       </div>
     );
   };
+
+  const trackListHead = (
+    <div className="tracks-head" aria-hidden="true">
+      <span />
+      <span>Title</span>
+      <span className="track-col-artist">Artist</span>
+      <span className="track-col-album">Album</span>
+      <span className="tracks-head-time">Time</span>
+    </div>
+  );
 
   const sectionLabel =
     activeNav === 'home'
@@ -2292,41 +2422,6 @@ export function App() {
           <Equalizer audioRef={audioRef} />
         </div>
 
-        {/* Valor Deck: displays selected track details + cover art or library status */}
-        <button
-          type="button"
-          className="featured-strip"
-          onClick={() => (activeTrack ? setNowPlayingOpen(true) : handleSwitchNav('home'))}
-        >
-          <div className="featured-strip-left">
-            <CoverArt
-              variant={activeTrack?.artworkVariant ?? 'blaze'}
-              accentHex={activeTrack?.accentHex}
-              coverUrl={activeTrack?.coverUrl}
-              alt={activeTrack ? `${activeTrack.albumTitle} artwork` : ''}
-              size={40}
-              round={!activeTrack?.coverUrl}
-            />
-            <div className="featured-strip-text">
-              <strong>
-                {activeTrack ? activeTrack.title : 'VALOR DECK'}
-              </strong>
-              <span>
-                {activeTrack
-                  ? `${activeTrack.artistName} · ${activeTrack.albumTitle} · ${activeTrack.durationLabel}${
-                      activeTrack.source === 'mock' ? ' · Demo Track' : ''
-                    }`
-                  : isUsingDemoFallback
-                    ? 'Demo Library Active · Import MP3 or audio files to play locally'
-                    : `${importedViews.length} local track${importedViews.length === 1 ? '' : 's'} stored offline`}
-              </span>
-            </div>
-          </div>
-          <span className="featured-strip-arrow" aria-hidden="true">
-            <ChevronRightIcon size={16} />
-          </span>
-        </button>
-
         {/* Bottom-middle Navigation + Search + Import Toolbar */}
         <section className="toolbar-row" aria-label="Library navigation and actions">
           <nav className="nav-pills" aria-label="Primary library sections">
@@ -2396,58 +2491,6 @@ export function App() {
             )}
           </div>
 
-          <div className="import-actions">
-            <button
-              type="button"
-              className="import-btn is-primary"
-              disabled={Boolean(importProgress)}
-              onClick={() => {
-                if (isElectronApp) {
-                  void handleDesktopImport(false);
-                } else {
-                  fileInputRef.current?.click();
-                }
-              }}
-            >
-              IMPORT MUSIC
-            </button>
-            <button
-              type="button"
-              className="import-btn"
-              disabled={Boolean(importProgress)}
-              onClick={() => {
-                if (isElectronApp) {
-                  void handleDesktopImport(true);
-                } else {
-                  folderInputRef.current?.click();
-                }
-              }}
-            >
-              IMPORT FOLDER
-            </button>
-            {isElectronApp && (
-              <button
-                type="button"
-                className="import-btn"
-                disabled={Boolean(importProgress)}
-                onClick={handleOpenYouTubeDialog}
-                title="Download one YouTube video's audio as MP3 (needs yt-dlp and ffmpeg)"
-              >
-                FROM YOUTUBE
-              </button>
-            )}
-            {isElectronApp && (
-              <button
-                type="button"
-                className="import-btn"
-                disabled={Boolean(importProgress)}
-                onClick={handleOpenSpotifyDialog}
-                title="Download a Spotify song, album or playlist as MP3 (audio matched on YouTube; needs yt-dlp and ffmpeg)"
-              >
-                FROM SPOTIFY
-              </button>
-            )}
-          </div>
         </section>
 
         {/* Import Progress Indicator */}
@@ -2497,6 +2540,11 @@ export function App() {
           >
             <div className="prototype-banner-body">
               <span>{statusBanner.message}</span>
+              {statusBanner.action && (
+                <button type="button" className="banner-action" onClick={statusBanner.action.run}>
+                  {statusBanner.action.label}
+                </button>
+              )}
               {statusBanner.details && statusBanner.details.length > 0 && (
                 <ul className="prototype-banner-details">
                   {statusBanner.details.map((detail) => (
@@ -2522,7 +2570,7 @@ export function App() {
               <strong>Your library is empty.</strong> The tracks below are labelled DEMO and
               have no audio. Use <strong>Import Music</strong> or <strong>Import Folder</strong>{' '}
               to add MP3, FLAC, M4A, WAV or OGG files
-              {isElectronApp ? ' (Valor copies them into its media folder)' : ''}.
+              {isElectronApp ? ', or drag audio files from File Explorer onto this window (Valor copies them into its media folder)' : ''}.
             </span>
           </div>
         )}
@@ -2562,12 +2610,64 @@ export function App() {
               )}
             </div>
 
+            <div className="import-actions">
+              <button
+                type="button"
+                className="import-btn is-primary"
+                disabled={Boolean(importProgress)}
+                onClick={() => {
+                  if (isElectronApp) {
+                    void handleDesktopImport(false);
+                  } else {
+                    fileInputRef.current?.click();
+                  }
+                }}
+              >
+                IMPORT MUSIC
+              </button>
+              <button
+                type="button"
+                className="import-btn"
+                disabled={Boolean(importProgress)}
+                onClick={() => {
+                  if (isElectronApp) {
+                    void handleDesktopImport(true);
+                  } else {
+                    folderInputRef.current?.click();
+                  }
+                }}
+              >
+                IMPORT FOLDER
+              </button>
+              {isElectronApp && (
+                <button
+                  type="button"
+                  className="import-btn"
+                  disabled={Boolean(importProgress)}
+                  onClick={handleOpenYouTubeDialog}
+                  title="Download one YouTube video's audio as MP3 (needs yt-dlp and ffmpeg)"
+                >
+                  FROM YOUTUBE
+                </button>
+              )}
+              {isElectronApp && (
+                <button
+                  type="button"
+                  className="import-btn"
+                  disabled={Boolean(importProgress)}
+                  onClick={handleOpenSpotifyDialog}
+                  title="Download a Spotify song, album or playlist as MP3 (audio matched on YouTube; needs yt-dlp and ffmpeg)"
+                >
+                  FROM SPOTIFY
+                </button>
+              )}
+            </div>
             <span className="library-count">
               {activeNav === 'albums'
                 ? `${filteredAlbums.length} ${isUsingDemoFallback ? 'demo albums' : 'albums'}`
                 : activeNav === 'artists'
                   ? `${filteredArtists.length} ${isUsingDemoFallback ? 'demo artists' : 'artists'}`
-                  : `${filteredTracks.length} ${isUsingDemoFallback ? 'demo tracks' : 'tracks'}`}
+                  : `${filteredTracks.length} ${isUsingDemoFallback ? 'demo ' : ''}track${filteredTracks.length === 1 ? '' : 's'}`}
             </span>
           </div>
 
@@ -2602,7 +2702,7 @@ export function App() {
                             {album.artistName} · {album.year}
                           </span>
                           <small>
-                            {album.trackCount} {album.source === 'mock' ? 'demo tracks' : 'tracks'}
+                            {album.trackCount} {album.source === 'mock' ? 'demo ' : ''}{album.trackCount === 1 ? 'track' : 'tracks'}
                           </small>
                         </div>
                       </button>
@@ -2610,6 +2710,7 @@ export function App() {
                   </div>
 
                   <div className="tracks-grid">
+                    {trackListHead}
                     {filteredTracks.slice(0, 6).map((t, i, arr) => renderTrackCard(t, i, arr))}
                   </div>
                 </div>
@@ -2675,7 +2776,8 @@ export function App() {
                     </div>
                   ) : (
                     <div className="tracks-grid">
-                      {songTracks.map((t, i, arr) => renderTrackCard(t, i, arr))}
+                      {trackListHead}
+                      <IncrementalList items={songTracks} render={(t, i, arr) => renderTrackCard(t, i, arr)} />
                     </div>
                   )}
                 </>
@@ -2880,6 +2982,19 @@ export function App() {
           )}
         </section>
       </main>
+
+      <div className="dock-band" aria-hidden="true" />
+      {dropActive && (
+        <div className="drop-overlay" aria-hidden="true">
+          <div className="drop-target">
+            <strong>Drop audio files to import</strong>
+            <span>Valor copies them into its media folder. Folders: use Import Folder.</span>
+          </div>
+        </div>
+      )}
+      {editTrackId && (
+        <MetadataEditor trackId={editTrackId} onClose={() => setEditTrackId(null)} onSaved={() => void refreshLibrary()} />
+      )}
 
       {/* Bottom-right Compact Player */}
       <CompactPlayer

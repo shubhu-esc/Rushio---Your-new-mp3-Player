@@ -278,3 +278,50 @@ test('v5: import groups for the Folders list, equalizer preference', async () =>
   db.setPreferences({ equalizer: { enabled: false, preset: 'rock', gains: [40, -40, 2.4, 'x', 0] } });
   assert.deepStrictEqual(db.getPreferences().equalizer, { enabled: false, preset: 'rock', gains: [12, -12, 2, 0, 0, 0] });
 });
+
+test('v6: metadata edits and revert, remove + undo, window placement, extra tags', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'valor-v6-'));
+  await db.initDb(path.join(tmp, 'data'));
+  const base = { fileName: 'a.mp3', durationSec: 1, mimeType: 'audio/mpeg', fileSize: 1, lastModified: 0, coverPath: null, coverMimeType: null };
+  const id = db.insertTrack({ ...base, filePath: path.join(tmp, 'a.mp3'), contentHash: 'h1', title: 'Teh Song', artist: 'Band', album: 'LP', importGroup: 'X' });
+  const t = () => db.getTracks().find((r) => r.id === id);
+
+  db.saveTrackEdits(id, db.sanitizeEdits({ title: 'The Song', year: '1999', genre: 'Rock', trackNo: '3' }));
+  assert.deepStrictEqual([t().title, t().artist, t().year, t().genre, t().trackNo], ['The Song', 'Band', '1999', 'Rock', 3]);
+  assert.strictEqual(db.getImportedText(id).title, 'Teh Song'); // imported value kept for revert
+  db.saveTrackEdits(id, db.sanitizeEdits({ title: null }));
+  assert.strictEqual(t().title, 'Teh Song');
+  assert.strictEqual(t().year, '1999'); // other fields untouched
+  assert.throws(() => db.sanitizeEdits({ year: '99' }), /four digits/);
+  assert.throws(() => db.sanitizeEdits({ trackNo: '0' }), /1 to 999/);
+
+  const pl = { id: db.createPlaylist('Mix') };
+  db.setPlaylistTracks(pl.id, [id]);
+  db.setFavorite(id, true);
+  const snap = db.snapshotTrack(id);
+  db.deleteTrack(id);
+  assert.strictEqual(t(), undefined);
+  assert.strictEqual(db.restoreTrack(snap), true);
+  assert.deepStrictEqual([t().isFavorite, t().year, db.getPlaylists().find((p) => p.id === pl.id).trackIds], [true, '1999', [id]]);
+  assert.strictEqual(db.restoreTrack(snap), false); // already back: no duplicate
+
+  const { placeWindow } = require('../dist/lib/windowPlacement.js');
+  const primary = { x: 0, y: 0, width: 1920, height: 1040 };
+  assert.deepStrictEqual(placeWindow({ x: 100, y: 80, width: 1000, height: 700 }, [primary], primary), { x: 100, y: 80, width: 1000, height: 700 });
+  // saved on a monitor that is gone -> centred on the primary screen
+  assert.deepStrictEqual(placeWindow({ x: 2500, y: 100, width: 1000, height: 700 }, [primary], primary), { x: 460, y: 170, width: 1000, height: 700 });
+  // too small or bigger than the screen -> clamped
+  assert.deepStrictEqual(placeWindow({ x: 0, y: 0, width: 200, height: 9000 }, [primary], primary), { x: 0, y: 0, width: 720, height: 1040 });
+  // partly below the screen -> pulled up so it fits
+  assert.deepStrictEqual(placeWindow({ x: 300, y: 600, width: 1000, height: 700 }, [primary], primary), { x: 300, y: 340, width: 1000, height: 700 });
+  assert.deepStrictEqual(placeWindow(null, [primary], primary), { x: 320, y: 110, width: 1280, height: 820 });
+
+  const { parseAudioFile } = require('../dist/lib/metadataParser.js');
+  const frame = (fid, txt) => { const body = Buffer.concat([Buffer.from([0]), Buffer.from(txt, 'latin1')]); const h = Buffer.alloc(10); h.write(fid, 0, 'ascii'); h.writeUInt32BE(body.length, 4); return Buffer.concat([h, body]); };
+  const frames = Buffer.concat([frame('TIT2', 'T'), frame('TDRC', '2004-05-01'), frame('TCON', '(17)Rock'), frame('TRCK', '3/12')]);
+  const head = Buffer.from([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, frames.length]);
+  const f = path.join(tmp, 'tags.mp3');
+  fs.writeFileSync(f, Buffer.concat([head, frames, Buffer.alloc(300)]));
+  const m = await parseAudioFile(f, 'tags.mp3', fs.statSync(f).size);
+  assert.deepStrictEqual([m.year, m.genre, m.trackNo], ['2004', 'Rock', 3]);
+});

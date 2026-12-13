@@ -44,7 +44,8 @@
       "dist/**/*",
       "electron/dist/**/*",
       "electron/package.json",
-      "package.json"
+      "package.json",
+      "!node_modules/sql.js/dist/!(sql-wasm.js|sql-wasm.wasm)"
     ],
     "win": {
       "target": [
@@ -58,7 +59,11 @@
     },
     "portable": {
       "artifactName": "Valor-${version}-portable.exe"
-    }
+    },
+    "electronLanguages": [
+      "en-US"
+    ],
+    "compression": "store"
   },
   "author": "Valor"
 }

@@ -3,6 +3,7 @@ import { WALLPAPER_ACCEPT_ATTR } from '../utils/mediaSupport';
 import { CloseIcon, KoiIcon, SettingsIcon } from './Icons';
 import type { AppInfo, MigrationResult } from '../storage/storageService';
 import { SpotifySettings } from './SpotifySettings';
+import { TraySetting } from './TraySetting';
 import './SettingsModal.css';
 
 export type ThemeId = 'koi-amber' | 'deep-moss' | 'crimson-slate';
@@ -465,6 +466,13 @@ export function SettingsModal({
               </button>
             </div>
           </section>
+
+          {isElectron && (
+            <section className="settings-group">
+              <h3>Window</h3>
+              <TraySetting />
+            </section>
+          )}
 
           {isElectron && <SpotifySettings />}
 

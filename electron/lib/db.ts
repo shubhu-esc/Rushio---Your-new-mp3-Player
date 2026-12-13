@@ -26,7 +26,7 @@ import type {
  * migrating an existing database a backup copy (valor.db.bak-v<old>) is made.
  */
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 type SqlStatic = Awaited<ReturnType<typeof initSqlJs>>;
 type Database = InstanceType<SqlStatic['Database']>;
@@ -109,6 +109,14 @@ const MIGRATIONS: Record<number, string> = {
   // Folders list keeps working after the original folder is moved or renamed.
   5: `
     ALTER TABLE tracks ADD COLUMN import_group TEXT;
+  `,
+  // User corrections, kept apart from the imported values so each field can be reverted.
+  // NULL = not edited. Audio files and their tags are never rewritten.
+  6: `
+    CREATE TABLE track_edits (
+      track_id TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+      title TEXT, artist TEXT, album TEXT, year TEXT, genre TEXT, track_no INTEGER
+    );
   `,
 };
 
@@ -218,6 +226,9 @@ interface TrackDbRow {
   is_managed: number;
   is_favorite: number;
   import_group: string | null;
+  year: string | null;
+  genre: string | null;
+  track_no: number | null;
 }
 
 /** Same key the UI uses to group albums: album + artist, case-insensitive. */
@@ -233,9 +244,13 @@ export function albumKey(album: string, artist: string): string {
  */
 export function getTracks(): TrackRow[] {
   const raw = rows<TrackDbRow>(
-    `SELECT id, file_path, file_name, title, artist, album, duration_sec, mime_type,
-            file_size, added_at, cover_path, is_managed, is_favorite, import_group
-     FROM tracks ORDER BY added_at ASC, rowid ASC`,
+    `SELECT t.id, t.file_path, t.file_name,
+            COALESCE(e.title, t.title) AS title, COALESCE(e.artist, t.artist) AS artist,
+            COALESCE(e.album, t.album) AS album, e.year, e.genre, e.track_no,
+            t.duration_sec, t.mime_type, t.file_size, t.added_at, t.cover_path, t.is_managed,
+            t.is_favorite, t.import_group
+     FROM tracks t LEFT JOIN track_edits e ON e.track_id = t.id
+     ORDER BY t.added_at ASC, t.rowid ASC`,
   );
   const overrides = new Map(
     rows<{ album_key: string; updated_at: number }>('SELECT album_key, updated_at FROM album_art').map((r) => [r.album_key, r.updated_at]),
@@ -279,6 +294,9 @@ export function getTracks(): TrackRow[] {
       artSource: override ? 'override' : coverTrack ? 'embedded' : 'none',
       isFavorite: r.is_favorite === 1,
       importGroup: r.import_group || OTHER_GROUP,
+      year: r.year ?? null,
+      genre: r.genre ?? null,
+      trackNo: r.track_no ?? null,
       isManaged: r.is_managed === 1,
       isAvailable: fs.existsSync(r.file_path),
     };
@@ -452,6 +470,110 @@ export function replaceTrackFile(id: string, t: Pick<NewTrack, 'filePath' | 'fil
   );
   persist();
   return changed > 0;
+}
+
+/* ------------------------------------------------------- metadata edits */
+
+export const EDIT_FIELDS = ['title', 'artist', 'album', 'year', 'genre', 'trackNo'] as const;
+export type EditField = (typeof EDIT_FIELDS)[number];
+export type TrackEdits = Partial<Record<EditField, string | number | null>>;
+const EDIT_COLUMN: Record<EditField, string> = { title: 'title', artist: 'artist', album: 'album', year: 'year', genre: 'genre', trackNo: 'track_no' };
+
+/** Validates edits from the UI. A field set to null (or '') reverts to the imported value. */
+export function sanitizeEdits(input: unknown): TrackEdits {
+  const p = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  const out: TrackEdits = {};
+  for (const f of EDIT_FIELDS) {
+    if (!(f in p)) continue;
+    const raw = p[f];
+    const v = typeof raw === 'number' ? String(raw) : typeof raw === 'string' ? raw.trim() : '';
+    if (raw === null || v === '') out[f] = null;
+    else if (f === 'year') {
+      if (!/^\d{4}$/.test(v)) throw new Error('Year must be four digits, like 1999.');
+      out.year = v;
+    } else if (f === 'trackNo') {
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < 1 || n > 999) throw new Error('Track number must be a whole number from 1 to 999.');
+      out.trackNo = n;
+    } else {
+      if (v.length > 300) throw new Error('Text fields can be at most 300 characters.');
+      out[f] = v;
+    }
+  }
+  return out;
+}
+
+export function getTrackEdits(id: string): Record<EditField, string | number | null> {
+  const r = one<Record<string, string | number | null>>('SELECT * FROM track_edits WHERE track_id = ?', [id]);
+  return Object.fromEntries(EDIT_FIELDS.map((f) => [f, r?.[EDIT_COLUMN[f]] ?? null])) as Record<EditField, string | number | null>;
+}
+
+/** Imported title/artist/album (what Valor read when the file was added). */
+export function getImportedText(id: string): { title: string; artist: string; album: string } | null {
+  return one<{ title: string; artist: string; album: string }>('SELECT title, artist, album FROM tracks WHERE id = ?', [id]) ?? null;
+}
+
+export function saveTrackEdits(id: string, edits: TrackEdits): boolean {
+  if (!one('SELECT 1 AS x FROM tracks WHERE id = ?', [id])) return false;
+  const merged = { ...getTrackEdits(id), ...edits };
+  // An edit equal to the imported value is no edit at all.
+  const imported = getImportedText(id);
+  for (const f of ['title', 'artist', 'album'] as const) if (merged[f] === imported?.[f]) merged[f] = null;
+  if (EDIT_FIELDS.every((f) => merged[f] === null)) exec('DELETE FROM track_edits WHERE track_id = ?', [id]);
+  else {
+    exec(
+      `INSERT INTO track_edits (track_id, title, artist, album, year, genre, track_no) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(track_id) DO UPDATE SET title = excluded.title, artist = excluded.artist, album = excluded.album,
+         year = excluded.year, genre = excluded.genre, track_no = excluded.track_no`,
+      [id, merged.title, merged.artist, merged.album, merged.year, merged.genre, merged.trackNo],
+    );
+  }
+  persist();
+  return true;
+}
+
+/* ---------------------------------------------------- remove with undo */
+
+export interface TrackSnapshot {
+  track: Record<string, unknown>;
+  edits: Record<string, unknown> | null;
+  playlists: Array<Record<string, unknown>>;
+}
+
+/** Everything a library entry owns in the database, so a removal can be undone exactly. */
+export function snapshotTrack(id: string): TrackSnapshot | null {
+  const track = one<Record<string, unknown>>('SELECT * FROM tracks WHERE id = ?', [id]);
+  if (!track) return null;
+  return {
+    track,
+    edits: one<Record<string, unknown>>('SELECT * FROM track_edits WHERE track_id = ?', [id]) ?? null,
+    playlists: rows<Record<string, unknown>>('SELECT * FROM playlist_tracks WHERE track_id = ?', [id]),
+  };
+}
+
+const insertRow = (table: string, row: Record<string, unknown>) => {
+  const cols = Object.keys(row);
+  exec(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, cols.map((c) => row[c] as never));
+};
+
+/** Puts a removed entry back (same id, favorites, edits and playlist positions). False if it is already back. */
+export function restoreTrack(snap: TrackSnapshot): boolean {
+  if (one('SELECT 1 AS x FROM tracks WHERE id = ? OR content_hash = ?', [snap.track.id as string, snap.track.content_hash as string])) return false;
+  const database = getDb();
+  database.run('BEGIN;');
+  try {
+    insertRow('tracks', snap.track);
+    if (snap.edits) insertRow('track_edits', snap.edits);
+    for (const pt of snap.playlists) {
+      if (one('SELECT 1 AS x FROM playlists WHERE id = ?', [pt.playlist_id as string])) insertRow('playlist_tracks', pt);
+    }
+    database.run('COMMIT;');
+  } catch (err) {
+    database.run('ROLLBACK;');
+    throw err;
+  }
+  persist();
+  return true;
 }
 
 export function deleteTrack(id: string): boolean {

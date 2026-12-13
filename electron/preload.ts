@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { ProgressEvent, ValorAPI } from './lib/valor-api-types';
 
 // Only these specific operations are exposed; no raw ipcRenderer, fs or Node APIs.
@@ -11,6 +11,20 @@ const api: ValorAPI = {
   importFolder: (requestId) => ipcRenderer.invoke('library:importFolder', requestId),
   downloadYouTube: (requestId, url) => ipcRenderer.invoke('library:downloadYouTube', requestId, url),
   downloadSpotify: (requestId, link) => ipcRenderer.invoke('library:downloadSpotify', requestId, link),
+  importPaths: (requestId, paths) => ipcRenderer.invoke('library:importPaths', requestId, paths),
+  getPathForFile: (file) => webUtils.getPathForFile(file),
+  undoRemoveTrack: (token) => ipcRenderer.invoke('library:undoRemove', token),
+  getTrackMetadata: (trackId) => ipcRenderer.invoke('library:getMetadata', trackId),
+  saveTrackMetadata: (trackId, edits) => ipcRenderer.invoke('library:saveMetadata', trackId, edits),
+  getCloseToTray: () => ipcRenderer.invoke('app:getCloseToTray'),
+  setCloseToTray: (on) => ipcRenderer.invoke('app:setCloseToTray', on),
+  onTrayAction: (listener) => {
+    const handler = (_e: unknown, action: string) => listener(action);
+    ipcRenderer.on('valor:tray', handler);
+    return () => {
+      ipcRenderer.off('valor:tray', handler);
+    };
+  },
   getSpotifyStatus: () => ipcRenderer.invoke('spotify:status'),
   connectSpotify: (clientId) => ipcRenderer.invoke('spotify:connect', clientId),
   cancelSpotifyConnect: () => ipcRenderer.invoke('spotify:cancelConnect'),

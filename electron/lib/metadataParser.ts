@@ -18,16 +18,41 @@ export interface ParsedAudioMetadata {
   mimeType: string;
   coverBlob?: Buffer;
   coverMimeType?: string;
+  /** Only filled when the file's tags contain them (used by the metadata editor's "revert"). */
+  year?: string;
+  genre?: string;
+  trackNo?: number;
 }
 
 interface TagAccumulator {
   title?: string;
   artist?: string;
   album?: string;
+  year?: string;
+  genre?: string;
+  trackNo?: number;
   durationMs?: number;
   coverBlob?: Buffer;
   coverMimeType?: string;
 }
+
+/** Year, genre and track number from a tag value, normalised ("2004-05-01" → "2004", "(17)Rock" → "Rock", "3/12" → 3). */
+function addExtra(acc: TagAccumulator, field: 'year' | 'genre' | 'trackNo', raw: string): void {
+  const v = cleanText(raw);
+  if (!v || acc[field] !== undefined) return;
+  if (field === 'year') {
+    const y = v.match(/\d{4}/)?.[0];
+    if (y) acc.year = y;
+  } else if (field === 'genre') {
+    const g = v.replace(/^\(\d+\)/, '').trim();
+    if (g) acc.genre = g;
+  } else {
+    const n = Number.parseInt(v, 10);
+    if (n > 0 && n < 1000) acc.trackNo = n;
+  }
+}
+
+const readUint16BE = (b: Uint8Array, o: number) => (b[o] << 8) | b[o + 1];
 
 function cleanText(raw: string): string {
   return raw.replace(/\0/g, '').trim();
@@ -194,6 +219,9 @@ function parseId3v2(buffer: Uint8Array, acc: TagAccumulator): void {
       if (frameId === 'TT2' && !acc.title) acc.title = decodeId3Text(payload.subarray(1), payload[0]);
       else if (frameId === 'TP1' && !acc.artist) acc.artist = decodeId3Text(payload.subarray(1), payload[0]);
       else if (frameId === 'TAL' && !acc.album) acc.album = decodeId3Text(payload.subarray(1), payload[0]);
+      else if (frameId === 'TYE') addExtra(acc, 'year', decodeId3Text(payload.subarray(1), payload[0]));
+      else if (frameId === 'TCO') addExtra(acc, 'genre', decodeId3Text(payload.subarray(1), payload[0]));
+      else if (frameId === 'TRK') addExtra(acc, 'trackNo', decodeId3Text(payload.subarray(1), payload[0]));
       else if (frameId === 'TLEN' && acc.durationMs === undefined) {
         acc.durationMs = Number.parseInt(decodeId3Text(payload.subarray(1), payload[0]), 10) || undefined;
       }
@@ -220,6 +248,12 @@ function parseId3v2(buffer: Uint8Array, acc: TagAccumulator): void {
         acc.artist = decodeId3Text(payload.subarray(1), payload[0]);
       } else if (frameId === 'TALB' && !acc.album) {
         acc.album = decodeId3Text(payload.subarray(1), payload[0]);
+      } else if (frameId === 'TYER' || frameId === 'TDRC') {
+        addExtra(acc, 'year', decodeId3Text(payload.subarray(1), payload[0]));
+      } else if (frameId === 'TCON') {
+        addExtra(acc, 'genre', decodeId3Text(payload.subarray(1), payload[0]));
+      } else if (frameId === 'TRCK') {
+        addExtra(acc, 'trackNo', decodeId3Text(payload.subarray(1), payload[0]));
       } else if (frameId === 'TLEN' && acc.durationMs === undefined) {
         acc.durationMs = Number.parseInt(decodeId3Text(payload.subarray(1), payload[0]), 10) || undefined;
       }
@@ -293,6 +327,9 @@ function parseFlac(buffer: Uint8Array, acc: TagAccumulator): void {
             if (key === 'TITLE' && !acc.title) acc.title = val;
             else if (key === 'ARTIST' && !acc.artist) acc.artist = val;
             else if (key === 'ALBUM' && !acc.album) acc.album = val;
+            else if (key === 'DATE' || key === 'YEAR') addExtra(acc, 'year', val);
+            else if (key === 'GENRE') addExtra(acc, 'genre', val);
+            else if (key === 'TRACKNUMBER') addExtra(acc, 'trackNo', val);
           }
         }
       }
@@ -375,6 +412,9 @@ function parseMp4Ilst(buffer: Uint8Array, start: number, end: number, acc: TagAc
         type === '\xa9nam' ||
         type === '\xa9ART' ||
         type === '\xa9alb' ||
+        type === '\xa9day' ||
+        type === '\xa9gen' ||
+        type === 'trkn' ||
         type === 'covr'
       ) {
         let inner = cursor + 8;
@@ -387,6 +427,9 @@ function parseMp4Ilst(buffer: Uint8Array, start: number, end: number, acc: TagAc
             if (type === '\xa9nam' && !acc.title) acc.title = cleanText(utf8.decode(payload));
             else if (type === '\xa9ART' && !acc.artist) acc.artist = cleanText(utf8.decode(payload));
             else if (type === '\xa9alb' && !acc.album) acc.album = cleanText(utf8.decode(payload));
+            else if (type === '\xa9day') addExtra(acc, 'year', utf8.decode(payload));
+            else if (type === '\xa9gen') addExtra(acc, 'genre', utf8.decode(payload));
+            else if (type === 'trkn' && payload.length >= 4) addExtra(acc, 'trackNo', String(readUint16BE(payload, 2)));
             else if (type === 'covr' && !acc.coverBlob && payload.length > 16) {
               const mime = sniffImageMime(payload);
               acc.coverBlob = Buffer.from(payload);
@@ -506,5 +549,8 @@ export async function parseAudioFile(
     mimeType,
     coverBlob: acc.coverBlob,
     coverMimeType: acc.coverMimeType,
+    year: acc.year,
+    genre: acc.genre,
+    trackNo: acc.trackNo,
   };
 }

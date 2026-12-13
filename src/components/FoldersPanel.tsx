@@ -1,3 +1,6 @@
+import { ChevronDownIcon } from './Icons';
+import { usePanelOpen } from './usePanelOpen';
+
 export interface FolderGroup {
   name: string;
   count: number;
@@ -12,10 +15,15 @@ interface FoldersPanelProps {
 /** Import sources (folder names, "Individual imports", "YouTube"…), never full paths. */
 export function FoldersPanel({ folders, selected, onSelect }: FoldersPanelProps) {
   const total = folders.reduce((n, f) => n + f.count, 0);
+  const [open, toggle] = usePanelOpen('folders');
   return (
-    <section className="folders-panel" aria-label="Folders">
-      <h2 className="tool-title">Folders</h2>
-      {folders.length === 0 ? (
+    <section className={`folders-panel ${open ? 'is-open' : ''}`} aria-label="Folders">
+      <button type="button" className="tool-head" aria-expanded={open} onClick={toggle}>
+        <h2 className="tool-title">Folders</h2>
+        <span className="tool-summary">{selected ?? (folders.length ? `All music · ${folders.length}` : 'None yet')}</span>
+        <ChevronDownIcon size={14} className="tool-chevron" />
+      </button>
+      {!open ? null : folders.length === 0 ? (
         <p className="folders-empty">Imported folders appear here.</p>
       ) : (
         <ul className="folders-list">

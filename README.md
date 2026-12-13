@@ -39,13 +39,14 @@ Full audio, video and wallpaper files are never stored in the database or in Ind
 ## How importing works
 
 * **Import Music** imports one or more files. **Import Folder** imports a folder and everything under it.
+* **Drag and drop:** drag audio files from File Explorer onto the window. A drop target appears, the files go through the same importer (checks, duplicates, progress), and the summary lists each file as imported, already in the library, or failed with the reason. Nothing starts playing. Dropped *folders* are not imported: the summary says so, so use **Import Folder** for those.
 * Supported formats: MP3, M4A/AAC, FLAC, WAV, OGG/OGA/Opus and WebM audio. Each file's first bytes are checked, so a corrupt or renamed file is reported as failed instead of being added.
 * Each file is **copied** into the managed folder. The original is only ever read; it is never modified, moved or deleted. A name clash never overwrites a file: the copy becomes `name (1).mp3`, and so on.
 * **Duplicates** are detected by a SHA-256 hash of the file contents. The same song under a different name or in another folder is skipped.
 * Progress is shown while importing, with a Cancel button. At the end a summary lists how many files were imported, skipped as duplicates, unsupported, or failed, with the reason for each failure.
 * Title, artist, album, duration and embedded cover art are read from the tags (ID3v1/v2, FLAC/Vorbis comments, MP4). When tags are missing, Valor uses the file name, `Unknown Artist`, `Unknown Album` and a default cover. If the tags have no duration, Valor measures it in the background.
 * **Removing a track** asks which of two separate actions you want:
-  * *Remove from library* only deletes the database entry. Valor's copy stays in the media folder.
+  * *Remove from library* only deletes the database entry. Valor's copy stays in the media folder. For 2 minutes the message shows **Undo**, which puts the entry back with its favorite, playlist positions and edited details.
   * *Remove and delete Valor's copy* also moves Valor's copy to the Recycle Bin.
 
   Neither action ever touches your original file.
@@ -121,6 +122,11 @@ The top of the main screen shows **Folders** and the **Equalizer** side by side.
   * To avoid clipping, Valor lowers the overall level by the largest boost plus 1 dB. A boosted preset therefore sounds slightly quieter overall, while the boosted bands are louder relative to the rest.
 * Still/live background: the **Live Motion** chip in the header and the setting in **Settings** (the gear at the top right).
 
+### Window and tray
+
+* Valor remembers the window's size, position and maximized state. If that spot is no longer on any screen (for example, a monitor was unplugged), the window opens centered on the main screen. Minimum size is 720 × 560.
+* **Settings → Window → Close minimizes to tray** (off by default). When it is on, closing the window keeps music playing and puts a Valor icon in the notification area. Its menu has Show Valor, Play / Pause, Next track and **Quit Valor**, which stops playback and exits fully. Valor never starts with Windows.
+
 ### Keyboard shortcuts
 
 Ignored while you type in a text field. Space is also left alone when a button has focus, so it presses that button as usual.
@@ -141,6 +147,7 @@ Ignored while you type in a text field. Space is also left alone when a button h
 * **Sort.** Library order, title, artist, album, duration or date added. Albums and Artists open a filtered song list. Search matches title, artist, album and file name.
 * **Playlists** (Playlists tab): create, rename, delete, play, reorder (↑/↓) and remove songs. Add songs with **⋯ → Add to playlist**. A playlist stores only song references, so deleting one never deletes music, and removing a song from the library also removes it from playlists.
 * **Album artwork.** Each album shows one cover everywhere: rows, album cards, the player dock and Now Playing. Valor uses the art embedded in the album's first-imported track that has art, so tracks without their own art still match their album. **⋯ → Change album artwork…** lets you pick your own image. It is copied into Valor's data folder and never written into your music files. **Reset album artwork** goes back to the embedded art. Music with no art at all gets a neutral *no artwork* tile, never the Valor logo.
+* **Edit details.** **⋯ → Edit details…** changes title, artist, album, year, genre and track number. Edits are stored in Valor's database and shown everywhere (rows, albums, artists, search, player). The audio file and its tags are never rewritten. **Revert** on each field goes back to the value from the file.
 * **Missing files.** A row whose file was moved or deleted is marked, and offers **Locate** (also in **⋯ → Locate file…**), which copies the file you pick back into the media folder. Re-importing works too.
 * **Remove from library…** asks whether to keep Valor's copy or move it to the Recycle Bin. Your original file is never touched.
 
@@ -201,7 +208,8 @@ src/storage/storageService.ts  the only place the UI touches storage
 ## Known limitations
 
 * The `.exe` is unsigned (see above) and uses the default Electron icon.
-* The portable `.exe` unpacks about 390 MB to `%TEMP%` on each start, so the first launch takes a few seconds.
+* The portable `.exe` unpacks itself to `%TEMP%` on every start (that is how electron-builder's portable target works). The archive is stored uncompressed so this takes about 1 s instead of about 6 s; the cost is a larger file (about 326 MB instead of about 116 MB). Measured on a 4-track library: window shown at about 1.6 s, library ready at about 1.8 s (warm). With 3,000 tracks: about 2.1 s and 2.9 s.
+* Long song lists render 200 rows at a time and add more as you scroll.
 * sql.js keeps the database in memory and rewrites the whole file on each change. This is fine for personal libraries of tens of thousands of tracks.
 * Changing the media folder does not move files that were already imported.
 * Database writes are batched. If Windows kills Valor within about 0.3 s of a change, that change can be lost. Imported files stay in the media folder and can be re-imported, and duplicates are skipped.
