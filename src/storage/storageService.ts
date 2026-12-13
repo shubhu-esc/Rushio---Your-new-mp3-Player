@@ -7,439 +7,182 @@ import {
   type ValorPreferences,
 } from './valorDb';
 import type {
+  AppInfo,
+  ImportResult,
+  ListeningSegment,
   ListeningStats,
+  MigrationResult,
   Preferences,
+  ProgressEvent,
+  RemoveTrackResult,
   TrackRow,
   ValorAPI,
-  ImportBrowserExportResult,
+  WallpaperInfo,
 } from '../../electron/lib/valor-api-types';
-import { formatTime } from '../data/mockLibrary';
 
 /**
- * Storage service for Valor.
+ * Storage service for Valor. React views call this instead of touching
+ * IndexedDB, the filesystem or Electron IPC directly.
  *
- * The React views never touch IndexedDB, the filesystem, or Electron IPC
- * directly. They call this service, which adapts to the host:
- *
- *  * Electron desktop: typed IPC through `window.valorAPI` (main process owns
- *    the SQLite database, file dialogs, and filesystem access). Audio, cover
- *    art, and wallpapers are addressed through the app-controlled `valor://`
- *    protocol -- full media files never enter IndexedDB or userData.
- *  * Browser (existing build): unchanged IndexedDB + localStorage behavior via
- *    valorDb.ts, so the browser build and its data are preserved.
+ *  * Desktop (Electron): typed calls through `window.valorAPI`. The main process
+ *    owns the SQLite database, dialogs and files. Media is addressed through
+ *    `valor://` URLs that carry IDs, never paths.
+ *  * Browser (original build): the unchanged IndexedDB + localStorage storage in
+ *    valorDb.ts, plus a folder export used for migrating to the desktop app.
  */
 
-const isElectron =
-  typeof window !== 'undefined' && !!(window as unknown as { valorAPI?: ValorAPI }).valorAPI;
 const api = (window as unknown as { valorAPI?: ValorAPI }).valorAPI;
+export const isElectron = Boolean(api);
+function desktop(): ValorAPI {
+  if (!api) throw new Error('This action needs the Valor desktop app.');
+  return api;
+}
 
-export { isElectron };
+export type { AppInfo, ImportResult, ListeningStats, MigrationResult, Preferences, ProgressEvent, RemoveTrackResult, TrackRow, WallpaperInfo };
 
 export function nextRequestId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-/* ---------------------------------------------------------------- tracks */
+export const mediaUrl = (trackId: string) => `valor://media/${encodeURIComponent(trackId)}`;
+export const coverUrl = (trackId: string) => `valor://cover/${encodeURIComponent(trackId)}`;
+export const wallpaperUrl = (info: WallpaperInfo) => `valor://wallpaper/${info.version}`;
 
-export interface LibraryTrack {
-  id: string;
-  source: 'imported' | 'mock';
-  fileName: string;
-  filePath?: string;
-  title: string;
-  artist: string;
-  album: string;
-  durationSec: number;
-  durationLabel: string;
-  mimeType: string;
-  fileSize: number;
-  lastModified: number;
-  addedAt: number;
-  coverUrl?: string;
-  audioUrl?: string;
-  isAvailable: boolean;
-}
+/* ------------------------------------------------------------- desktop */
 
-export function trackDurationLabel(sec: number): string {
-  return sec > 0 ? formatTime(sec) : '--:--';
-}
+export const getAppInfo = () => desktop().getAppInfo();
+export const chooseLibraryFolder = () => desktop().chooseLibraryFolder();
+export const openLibraryFolder = () => desktop().openLibraryFolder();
+export const getDesktopTracks = () => desktop().getTracks();
+export const removeLibraryTrack = (id: string) => desktop().removeTrack(id);
+export const relinkTrack = (id: string) => desktop().relinkTrack(id);
+export const updateTrackDuration = (id: string, sec: number) => desktop().updateDuration(id, sec);
+export const getDesktopWallpaper = () => desktop().getWallpaper();
+export const chooseDesktopWallpaper = () => desktop().chooseWallpaper();
+export const cancelOperation = (requestId: string) => desktop().cancelOperation(requestId);
 
-function electronTrackUrl(track: TrackRow): string {
-  return `valor://track/audio/${encodeURIComponent(track.filePath)}`;
-}
-
-function electronCoverUrl(trackId: string): string {
-  return `valor://cover/${trackId}`;
-}
-
-export async function getLibraryTracks(): Promise<LibraryTrack[]> {
-  if (isElectron && api) {
-    const { tracks } = await api.getTracks();
-    return tracks.map((track) => ({
-      id: track.id,
-      source: 'imported' as const,
-      fileName: track.fileName,
-      filePath: track.filePath,
-      title: track.title,
-      artist: track.artist,
-      album: track.album,
-      durationSec: track.durationSec,
-      durationLabel: trackDurationLabel(track.durationSec),
-      mimeType: track.mimeType,
-      fileSize: track.fileSize,
-      lastModified: track.lastModified,
-      addedAt: track.addedAt,
-      coverUrl: track.coverPath ? electronCoverUrl(track.id) : undefined,
-      audioUrl: track.filePath ? electronTrackUrl(track) : undefined,
-      isAvailable: track.isAvailable,
-    }));
-  }
-
-  // Browser path: unchanged IndexedDB behavior.
-  const records = await getAllStoredTracks();
-  return records.map((record) => {
-    let coverUrl: string | undefined;
-    if (record.coverBlob) {
-      coverUrl = URL.createObjectURL(record.coverBlob);
-    }
-    return {
-      id: record.id,
-      source: 'imported' as const,
-      fileName: record.fileName,
-      title: record.title,
-      artist: record.artist,
-      album: record.album,
-      durationSec: record.durationSec,
-      durationLabel: trackDurationLabel(record.durationSec),
-      mimeType: record.mimeType,
-      fileSize: record.fileSize,
-      lastModified: record.lastModified,
-      addedAt: record.addedAt,
-      coverUrl,
-      audioUrl: URL.createObjectURL(record.audioBlob),
-      isAvailable: true,
-    };
+/** Runs a desktop operation that opens its own dialog and reports progress. */
+async function withProgress<T>(requestId: string, onProgress: (p: ProgressEvent) => void, run: () => Promise<T>): Promise<T> {
+  const off = desktop().onProgress((p) => {
+    if (p.requestId === requestId) onProgress(p);
   });
-}
-
-export async function pickAudioFiles(): Promise<string[]> {
-  if (isElectron && api) {
-    const { filePaths } = await api.pickAudioFiles();
-    return filePaths;
-  }
-  return [];
-}
-
-export async function pickFile(accept: string): Promise<string[]> {
-  if (isElectron && api) {
-    const { filePaths } = await api.pickFile(accept);
-    return filePaths;
-  }
-  return [];
-}
-
-export async function pickFolder(): Promise<string | null> {
-  if (isElectron && api) {
-    const { folderPath } = await api.pickFolder();
-    return folderPath;
-  }
-  return null;
-}
-
-export async function pickWallpaper(): Promise<{ filePath: string; kind: 'image' | 'video'; fileName: string } | null> {
-  if (isElectron && api) {
-    const result = await api.pickWallpaper();
-    if (!result.filePath || !result.kind || !result.fileName) return null;
-    return { filePath: result.filePath, kind: result.kind, fileName: result.fileName };
-  }
-  return null;
-}
-
-export interface ImportSummary {
-  imported: number;
-  duplicates: number;
-  nonAudio: number;
-  failed: number;
-  errors: string[];
-}
-
-type ImportProgress = { current: number; total: number; fileName: string };
-
-export async function importFiles(
-  paths: string[],
-  onProgress?: (p: ImportProgress) => void,
-  requestId?: string,
-): Promise<ImportSummary> {
-  if (isElectron && api) {
-    return importFilesElectron(paths, requestId ?? nextRequestId('imp'), onProgress);
-  }
-  return { imported: 0, duplicates: 0, nonAudio: 0, failed: 0, errors: [] };
-}
-
-function importFilesElectron(
-  paths: string[],
-  requestId: string,
-  onProgress?: (p: ImportProgress) => void,
-): Promise<ImportSummary> {
-  return new Promise((resolve) => {
-    const unsub = api!.onIpcEvent('import:progress', (p) =>
-      onProgress?.(p as ImportProgress),
-    );
-    void api!
-      .importFiles({ paths, requestId })
-      .then((result) => {
-        unsub();
-        resolve(result as unknown as ImportSummary);
-      })
-      .catch((err) => {
-        unsub();
-        resolve({
-          imported: 0,
-          duplicates: 0,
-          nonAudio: 0,
-          failed: 1,
-          errors: [err instanceof Error ? err.message : 'Import failed.'],
-        });
-      });
-  });
-}
-
-export async function importFolder(
-  folderPath: string,
-  onProgress?: (p: ImportProgress) => void,
-  requestId?: string,
-): Promise<ImportSummary> {
-  if (isElectron && api) {
-    return new Promise((resolve) => {
-      const unsub = api!.onIpcEvent('import:progress', (p) =>
-        onProgress?.(p as ImportProgress),
-      );
-      void api
-        .importFolder({ folderPath, requestId: requestId ?? nextRequestId('impf') })
-        .then((result) => {
-          unsub();
-          resolve(result as unknown as ImportSummary);
-        })
-        .catch((err) => {
-          unsub();
-          resolve({
-            imported: 0,
-            duplicates: 0,
-            nonAudio: 0,
-            failed: 1,
-            errors: [err instanceof Error ? err.message : 'Folder import failed.'],
-          });
-        });
-    });
-  }
-  return { imported: 0, duplicates: 0, nonAudio: 0, failed: 0, errors: [] };
-}
-
-export async function cancelOperation(requestId: string): Promise<void> {
-  if (isElectron && api) {
-    api.cancelOperation(requestId);
+  try {
+    return await run();
+  } finally {
+    off();
   }
 }
 
-export async function removeLibraryTrack(id: string): Promise<boolean> {
-  if (isElectron && api) {
-    const { removed } = await api.removeTrack({ id });
-    return removed;
-  }
-  return false;
+export const importFiles = (requestId: string, onProgress: (p: ProgressEvent) => void) =>
+  withProgress(requestId, onProgress, () => desktop().importFiles(requestId));
+export const importFolder = (requestId: string, onProgress: (p: ProgressEvent) => void) =>
+  withProgress(requestId, onProgress, () => desktop().importFolder(requestId));
+export const migrateBrowserExport = (requestId: string, onProgress: (p: ProgressEvent) => void) =>
+  withProgress(requestId, onProgress, () => desktop().migrateBrowserExport(requestId));
+
+/* ------------------------------------------------------------ both hosts */
+
+export async function getAppPreferences(): Promise<Partial<Preferences>> {
+  return api ? api.getPreferences() : (loadPreferences() as Partial<Preferences>);
 }
 
-export async function locateLibraryTrack(id: string): Promise<string | null> {
-  if (isElectron && api) {
-    const { filePath } = await api.locateTrack({ id });
-    return filePath ?? null;
+export async function saveAppPreferences(patch: Partial<Preferences>): Promise<void> {
+  if (api) {
+    await api.savePreferences(patch);
+    return;
   }
-  return null;
-}
-
-export async function updateTrackDuration(id: string, durationSec: number): Promise<boolean> {
-  if (isElectron && api) {
-    const { ok } = await api.updateDuration({ id, durationSec });
-    return ok;
-  }
-  return false;
-}
-
-/* ------------------------------------------------------------- preferences */
-
-export async function getAppPreferences(): Promise<Preferences> {
-  if (isElectron && api) {
-    const { preferences } = await api.getPreferences();
-    return preferences;
-  }
-  return (loadPreferences() as unknown) as Preferences;
-}
-
-export async function saveAppPreferences(patch: Partial<Preferences>): Promise<Preferences> {
-  if (isElectron && api) {
-    const { preferences } = await api.savePreferences({ patch });
-    return preferences;
-  }
-  const current = (loadPreferences() as unknown) as Preferences;
-  const next = { ...current, ...patch };
-  savePreferences(next as ValorPreferences);
-  return next;
-}
-
-/* ------------------------------------------------------------- wallpaper */
-
-export async function getAppWallpaper(): Promise<{
-  url: string | null;
-  kind: 'image' | 'video';
-  fileName: string | null;
-} | null> {
-  if (isElectron && api) {
-    const { wallpaper } = await api.getWallpaper();
-    if (!wallpaper?.filePath) return null;
-    return {
-      url: `valor://wallpaper`,
-      kind: wallpaper.kind,
-      fileName: wallpaper.fileName ?? null,
-    };
-  }
-  const stored = await getStoredWallpaper();
-  if (!stored) return null;
-  const url = URL.createObjectURL(stored.blob);
-  return { url, kind: stored.kind, fileName: stored.fileName };
-}
-
-export async function saveAppWallpaper(filePath: string): Promise<boolean> {
-  if (isElectron && api) {
-    const { ok } = await api.saveWallpaper({ filePath });
-    return ok;
-  }
-  return false;
+  savePreferences({ ...loadPreferences(), ...patch } as ValorPreferences);
 }
 
 export async function clearAppWallpaper(): Promise<void> {
-  if (isElectron && api) {
-    await api.clearWallpaper();
-    return;
-  }
-  await clearStoredWallpaper();
+  if (api) await api.clearWallpaper();
+  else await clearStoredWallpaper();
 }
 
-/* ------------------------------------------------------------- listening */
-
-export async function recordListeningSegment(segment: {
-  trackId: string;
-  trackTitle: string;
-  trackArtist: string;
-  trackAlbum: string;
-  startedAt: string;
-  endedAt: string;
-  durationSec: number;
-}): Promise<void> {
-  if (isElectron && api) {
-    await api.recordSegment(segment);
-  }
+export async function recordListeningSegment(segment: ListeningSegment): Promise<void> {
+  if (api) await api.recordSegment(segment); // the browser build keeps no listening history
 }
 
-export async function getAppListeningStats(): Promise<ListeningStats> {
-  if (isElectron && api) {
-    const { stats } = await api.getListeningStats();
-    return stats;
+export function flushListeningSegment(segment: ListeningSegment): void {
+  if (api) api.flushSegment(segment);
+}
+
+export async function getAppListeningStats(): Promise<ListeningStats | null> {
+  return api ? api.getListeningStats() : null;
+}
+
+/* --------------------------------------------------- browser-only export */
+
+interface DirHandle {
+  getDirectoryHandle(name: string, opts?: { create?: boolean }): Promise<DirHandle>;
+  getFileHandle(name: string, opts?: { create?: boolean }): Promise<{ createWritable(): Promise<{ write(data: Blob | string): Promise<void>; close(): Promise<void> }> }>;
+}
+
+const extFor = (mime: string | undefined, fileName: string, fallback: string) => {
+  const fromName = /\.([a-z0-9]{2,5})$/i.exec(fileName)?.[1];
+  if (fromName) return fromName.toLowerCase();
+  if (mime?.includes('png')) return 'png';
+  if (mime?.includes('webp')) return 'webp';
+  return fallback;
+};
+
+export const canExportBrowserLibrary = () => 'showDirectoryPicker' in window;
+
+/**
+ * Writes the browser library into a folder the user picks: audio/, covers/,
+ * wallpaper/ and valor-export.json. The manifest is written last, so an
+ * interrupted export is never mistaken for a complete one. IndexedDB is only read.
+ */
+export async function exportBrowserLibrary(onProgress: (done: number, total: number) => void): Promise<{ folderName: string; tracks: number } | null> {
+  const picker = (window as unknown as { showDirectoryPicker?: (o: object) => Promise<DirHandle> }).showDirectoryPicker;
+  if (!picker) throw new Error('This browser cannot write folders. Use a current version of Chrome or Edge to export.');
+  let parent: DirHandle;
+  try {
+    parent = await picker({ mode: 'readwrite' });
+  } catch {
+    return null; // user cancelled the picker
   }
-  return {
-    todaySec: 0,
-    weekSec: 0,
-    monthSec: 0,
-    totalSec: 0,
-    topTracks: [],
+  const folderName = `valor-export-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}`;
+  const root = await parent.getDirectoryHandle(folderName, { create: true });
+  const write = async (dir: DirHandle, name: string, data: Blob | string) => {
+    const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+    await w.write(data);
+    await w.close();
   };
-}
+  const audioDir = await root.getDirectoryHandle('audio', { create: true });
+  const coverDir = await root.getDirectoryHandle('covers', { create: true });
 
-/* ------------------------------------------------------------- migration */
-
-export async function importBrowserLibrary(
-  jsonPath: string,
-  destinationFolder: string,
-  onProgress?: (p: ProgressEvent) => void,
-  requestId?: string,
-): Promise<ImportBrowserExportResult> {
-  if (isElectron && api) {
-    const unsub = api.onIpcEvent('migration:progress', (p) => onProgress?.(p as ProgressEvent));
-    try {
-      return (await api.importBrowserExport({
-        jsonPath,
-        destinationFolder,
-        requestId: requestId ?? nextRequestId('mig'),
-      })) as ImportBrowserExportResult;
-    } finally {
-      unsub();
-    }
-  }
-  return {
-    imported: 0,
-    duplicates: 0,
-    failed: 0,
-    errors: ['Desktop build required for migration.'],
-    wallpaper: false,
-    preferences: false,
-  };
-}
-
-export interface ProgressEvent {
-  current: number;
-  total: number;
-  fileName: string;
-}
-
-/* ------------------------------------------------------------- browser-only export */
-
-export async function exportBrowserLibrary(): Promise<Blob | null> {
-  if (isElectron) return null;
   const records = await getAllStoredTracks();
-  const wallpaper = await getStoredWallpaper();
-  const prefs = loadPreferences();
-  const tracks = await Promise.all(
-    records.map(async (record) => ({
-      id: record.id,
-      fileName: record.fileName,
-      title: record.title,
-      artist: record.artist,
-      album: record.album,
-      durationSec: record.durationSec,
-      mimeType: record.mimeType,
-      fileSize: record.fileSize,
-      lastModified: record.lastModified,
-      addedAt: record.addedAt,
-      fingerprint: record.fingerprint,
-      audioBlob: record.audioBlob ? await arrayBufferToBase64(record.audioBlob) : undefined,
-      coverBlob: record.coverBlob ? await arrayBufferToBase64(record.coverBlob) : undefined,
-      coverMimeType: record.coverMimeType,
-    })),
-  );
-  const exportData = {
-    exportVersion: 1,
-    exportedAt: Date.now(),
-    tracks,
-    wallpaper: wallpaper
-      ? {
-          fileName: wallpaper.fileName,
-          kind: wallpaper.kind,
-          mimeType: wallpaper.mimeType,
-          fileSize: wallpaper.fileSize,
-          updatedAt: wallpaper.updatedAt,
-          blob: await arrayBufferToBase64(wallpaper.blob),
-        }
-      : undefined,
-    preferences: prefs,
-  };
-  return new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
+  const tracks = [];
+  for (let i = 0; i < records.length; i += 1) {
+    const r = records[i];
+    onProgress(i, records.length);
+    const audioName = `${i + 1}.${extFor(r.mimeType, r.fileName, 'mp3')}`;
+    await write(audioDir, audioName, r.audioBlob);
+    let coverFile: string | undefined;
+    if (r.coverBlob) {
+      coverFile = `covers/${i + 1}.${extFor(r.coverMimeType, '', 'jpg')}`;
+      await write(coverDir, coverFile.slice('covers/'.length), r.coverBlob);
+    }
+    tracks.push({
+      fileName: r.fileName, title: r.title, artist: r.artist, album: r.album,
+      durationSec: r.durationSec, addedAt: r.addedAt,
+      audioFile: `audio/${audioName}`, coverFile, coverMimeType: r.coverMimeType,
+    });
+  }
+  const wp = await getStoredWallpaper();
+  let wallpaper: { file: string; fileName: string } | null = null;
+  if (wp) {
+    const name = `wallpaper.${extFor(wp.mimeType, wp.fileName, wp.kind === 'video' ? 'mp4' : 'jpg')}`;
+    await write(await root.getDirectoryHandle('wallpaper', { create: true }), name, wp.blob);
+    wallpaper = { file: `wallpaper/${name}`, fileName: wp.fileName };
+  }
+  await write(root, 'valor-export.json', JSON.stringify({
+    format: 'valor-browser-export', version: 2, exportedAt: new Date().toISOString(),
+    tracks, wallpaper, preferences: loadPreferences(),
+  }, null, 2));
+  onProgress(records.length, records.length);
+  return { folderName, tracks: records.length };
 }
 
-async function arrayBufferToBase64(blob: Blob): Promise<string> {
-  const buffer = await blob.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
-}
+export type { TrackRow as DesktopTrack };

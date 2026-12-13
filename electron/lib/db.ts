@@ -1,90 +1,38 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import sqlInit from 'sql.js';
+import crypto from 'node:crypto';
+import initSqlJs from 'sql.js';
+import type {
+  ListeningSegment,
+  ListeningStats,
+  Preferences,
+  TrackRow,
+} from './valor-api-types';
 
 /**
- * Valor desktop local database.
+ * Valor desktop database (SQLite via sql.js, WebAssembly, no native build).
  *
- * Powered by sql.js (pure JavaScript/WebAssembly SQLite). Runs only in the
- * Electron main process. The renderer never touches the database file or the
- * filesystem directly; all access goes through typed IPC handlers in main.ts.
+ * Runs only in the main process. The whole database lives in memory and is
+ * written to <userData>/valor/valor.db after every change, via a temp file +
+ * rename so a crash can never leave a half-written database.
  *
- * Database location: <userData>/valor/valor.db -- an app-specific subfolder of
- * Electron's userData directory. Full audio/video files are never stored here
- * or in any browser storage: only file paths, metadata, cover-art cache
- * references, settings, and listening segments.
+ * Only metadata lives here: track records and paths, settings, the wallpaper
+ * reference and listening segments. Audio, video and wallpaper files live in
+ * the managed media folder; cover art lives in a regenerable cache folder.
  *
- * Schema versioning: bump SCHEMA_VERSION and add a migration step in migrate()
- * whenever the schema changes, so existing user libraries survive updates.
+ * Schema versioning: bump SCHEMA_VERSION and add a step to MIGRATIONS. Before
+ * migrating an existing database a backup copy (valor.db.bak-v<old>) is made.
  */
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
-export interface TrackRow {
-  id: string;
-  source: 'imported';
-  filePath: string;
-  fileName: string;
-  fingerprint: string;
-  title: string;
-  artist: string;
-  album: string;
-  durationSec: number;
-  mimeType: string;
-  fileSize: number;
-  lastModified: number;
-  addedAt: number;
-  updatedAt: number;
-  coverPath?: string;
-  coverMimeType?: string;
-  isAvailable: boolean;
-}
+type SqlStatic = Awaited<ReturnType<typeof initSqlJs>>;
+type Database = InstanceType<SqlStatic['Database']>;
+type SqlValue = string | number | null;
 
-export interface WallpaperRow {
-  filePath?: string;
-  fileName?: string;
-  kind: 'image' | 'video';
-  mimeType?: string;
-  fileSize?: number;
-  updatedAt?: number;
-}
+let db: Database | null = null;
+let dbPath = '';
 
-export interface Preferences {
-  themeId: string;
-  contrastMode: string;
-  stillOverride: boolean | null;
-  wallpaperDimming: number;   // 0-100
-  panelOpacity: number;       // 0-100
-  density: 'compact' | 'comfortable';
-  accentColor?: string | null;
-}
-
-export interface ListeningSegmentInput {
-  trackId: string;
-  trackTitle: string;
-  trackArtist: string;
-  trackAlbum: string;
-  startedAt: string; // ISO-8601 local time
-  endedAt: string;   // ISO-8601 local time
-  durationSec: number; // actual seconds played (pauses / seek jumps excluded)
-}
-
-export interface ListeningStats {
-  todaySec: number;
-  weekSec: number;
-  monthSec: number;
-  totalSec: number;
-  topTracks: Array<{
-    trackId: string;
-    title: string;
-    artist: string;
-    album: string;
-    durationSec: number;
-  }>;
-}
-
-const USER_DATA_SUBFOLDER = 'valor';
-const DB_FILE_NAME = 'valor.db';
 const DEFAULT_PREFS: Preferences = {
   themeId: 'koi-amber',
   contrastMode: 'standard',
@@ -93,574 +41,402 @@ const DEFAULT_PREFS: Preferences = {
   panelOpacity: 100,
   density: 'comfortable',
   accentColor: null,
+  volume: 0.8,
 };
 
-let dbInstance: SqlDatabase | null = null;
-let dbPath = '';
+const MIGRATIONS: Record<number, string> = {
+  1: `
+    CREATE TABLE tracks (
+      id TEXT PRIMARY KEY,
+      source TEXT NOT NULL DEFAULT 'imported',
+      file_path TEXT NOT NULL,
+      file_name TEXT NOT NULL,
+      fingerprint TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      artist TEXT NOT NULL DEFAULT 'Unknown Artist',
+      album TEXT NOT NULL DEFAULT 'Unknown Album',
+      duration_sec INTEGER NOT NULL DEFAULT 0,
+      mime_type TEXT NOT NULL,
+      file_size INTEGER NOT NULL,
+      last_modified INTEGER NOT NULL,
+      added_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      cover_path TEXT,
+      cover_mime_type TEXT,
+      is_available INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE wallpaper (
+      id TEXT PRIMARY KEY DEFAULT 'active',
+      file_path TEXT, file_name TEXT, kind TEXT, mime_type TEXT,
+      file_size INTEGER, updated_at INTEGER
+    );
+    CREATE TABLE preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE listening_segments (
+      id TEXT PRIMARY KEY,
+      track_id TEXT NOT NULL,
+      track_title TEXT NOT NULL,
+      track_artist TEXT NOT NULL,
+      track_album TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      ended_at TEXT NOT NULL,
+      duration_sec REAL NOT NULL,
+      session_id TEXT NOT NULL
+    );
+    CREATE INDEX idx_segments_track ON listening_segments(track_id);
+    CREATE INDEX idx_segments_started ON listening_segments(started_at);
+  `,
+  2: ``, // historical no-op step from the prototype
+  3: `
+    ALTER TABLE tracks ADD COLUMN content_hash TEXT;
+    ALTER TABLE tracks ADD COLUMN is_managed INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX idx_tracks_hash ON tracks(content_hash);
+  `,
+};
 
-type SqlApi = Awaited<ReturnType<typeof sqlInit>>;
-type SqlDatabase = InstanceType<NonNullable<SqlApi['Database']>>;
-
-export async function initDb(userDataDir: string): Promise<void> {
-  dbPath = path.join(userDataDir, USER_DATA_SUBFOLDER, DB_FILE_NAME);
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-
-  const api = await sqlInit();
+export async function initDb(dataDir: string): Promise<void> {
+  dbPath = path.join(dataDir, 'valor.db');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const SQL = await initSqlJs({
+    locateFile: (file: string) => path.join(path.dirname(require.resolve('sql.js')), file),
+  });
   const exists = fs.existsSync(dbPath);
-  const data = exists ? fs.readFileSync(dbPath) : undefined;
-  const database = new api.Database(data);
-  dbInstance = database;
-
-  migrate(database);
-  if (!exists) {
-    persist(database);
-  }
+  db = new SQL.Database(exists ? fs.readFileSync(dbPath) : undefined);
+  db.run('PRAGMA foreign_keys = ON;');
+  migrate(exists);
 }
 
-export function getDb(): SqlDatabase {
-  if (!dbInstance) {
-    throw new Error('Valor database is not initialized.');
+function migrate(existed: boolean): void {
+  const database = getDb();
+  database.run('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);');
+  const from = Number(one<{ version: number }>('SELECT MAX(version) AS version FROM schema_version')?.version ?? 0);
+  if (from > SCHEMA_VERSION) {
+    throw new Error(
+      `This Valor database was created by a newer version (schema ${from}). Update Valor to open it.`,
+    );
   }
-  return dbInstance;
+  if (from === SCHEMA_VERSION) return;
+  if (existed && from > 0) {
+    fs.copyFileSync(dbPath, `${dbPath}.bak-v${from}`);
+  }
+  for (let v = from + 1; v <= SCHEMA_VERSION; v += 1) {
+    database.run('BEGIN;');
+    try {
+      if (MIGRATIONS[v].trim()) database.exec(MIGRATIONS[v]);
+      database.run('DELETE FROM schema_version;');
+      database.run('INSERT INTO schema_version (version) VALUES (?);', [v]);
+      database.run('COMMIT;');
+    } catch (err) {
+      database.run('ROLLBACK;');
+      throw err;
+    }
+  }
+  persist();
+}
+
+function getDb(): Database {
+  if (!db) throw new Error('Valor database is not initialized.');
+  return db;
 }
 
 export function getDbPath(): string {
   return dbPath;
 }
 
-function persist(database: SqlDatabase): void {
-  if (!dbPath) return;
-  fs.writeFileSync(dbPath, Buffer.from(database.export()));
+function persist(): void {
+  const tmp = `${dbPath}.tmp`;
+  fs.writeFileSync(tmp, Buffer.from(getDb().export()));
+  fs.renameSync(tmp, dbPath);
 }
 
-function run(database: SqlDatabase, sql: string, params: unknown[] = []): { changes: number } {
-  const stmt = database.prepare(sql);
+function rows<T>(sql: string, params: SqlValue[] = []): T[] {
+  const stmt = getDb().prepare(sql);
   try {
-    const result = stmt.run(params);
-    return { changes: result.changes ?? 0 };
+    stmt.bind(params);
+    const out: T[] = [];
+    while (stmt.step()) out.push(stmt.getAsObject() as T);
+    return out;
   } finally {
     stmt.free();
   }
 }
 
-function all<T = unknown>(
-  database: SqlDatabase,
-  sql: string,
-  params: unknown[] = [],
-): T[] {
-  const stmt = database.prepare(sql);
-  try {
-    return (stmt.all(params) as unknown[]) as T[];
-  } finally {
-    stmt.free();
-  }
+function one<T>(sql: string, params: SqlValue[] = []): T | undefined {
+  return rows<T>(sql, params)[0];
 }
 
-function get<T = unknown>(
-  database: SqlDatabase,
-  sql: string,
-  params: unknown[] = [],
-): T | undefined {
-  const stmt = database.prepare(sql);
-  try {
-    return (stmt.get(params) as unknown) as T | undefined;
-  } finally {
-    stmt.free();
-  }
-}
-
-function migrate(database: SqlDatabase): void {
-  run(database, `
-    CREATE TABLE IF NOT EXISTS schema_version (
-      version INTEGER PRIMARY KEY
-    );
-  `);
-
-  const current = get<{ version: number }>(database, 'SELECT version FROM schema_version LIMIT 1');
-  const from = current?.version ?? 0;
-
-  if (from < 1) {
-    run(database, `DELETE FROM schema_version`);
-    run(database, `
-      CREATE TABLE tracks (
-        id TEXT PRIMARY KEY,
-        source TEXT NOT NULL DEFAULT 'imported',
-        file_path TEXT NOT NULL,
-        file_name TEXT NOT NULL,
-        fingerprint TEXT NOT NULL UNIQUE,
-        title TEXT NOT NULL,
-        artist TEXT NOT NULL DEFAULT 'Unknown Artist',
-        album TEXT NOT NULL DEFAULT 'Unknown Album',
-        duration_sec INTEGER NOT NULL DEFAULT 0,
-        mime_type TEXT NOT NULL,
-        file_size INTEGER NOT NULL,
-        last_modified INTEGER NOT NULL,
-        added_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL,
-        cover_path TEXT,
-        cover_mime_type TEXT,
-        is_available INTEGER NOT NULL DEFAULT 1
-      );
-    `);
-    run(database, `CREATE INDEX IF NOT EXISTS idx_tracks_fingerprint ON tracks(fingerprint);`);
-    run(database, `CREATE INDEX IF NOT EXISTS idx_tracks_added_at ON tracks(added_at);`);
-    run(database, `
-      CREATE TABLE wallpaper (
-        id TEXT PRIMARY KEY DEFAULT 'active',
-        file_path TEXT,
-        file_name TEXT,
-        kind TEXT,
-        mime_type TEXT,
-        file_size INTEGER,
-        updated_at INTEGER
-      );
-    `);
-    run(database, `
-      CREATE TABLE preferences (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-      );
-    `);
-    run(database, `
-      CREATE TABLE listening_segments (
-        id TEXT PRIMARY KEY,
-        track_id TEXT NOT NULL,
-        track_title TEXT NOT NULL,
-        track_artist TEXT NOT NULL,
-        track_album TEXT NOT NULL,
-        started_at TEXT NOT NULL,
-        ended_at TEXT NOT NULL,
-        duration_sec REAL NOT NULL,
-        session_id TEXT NOT NULL
-      );
-    `);
-    run(database, `CREATE INDEX IF NOT EXISTS idx_segments_track ON listening_segments(track_id);`);
-    run(database, `CREATE INDEX IF NOT EXISTS idx_segments_started ON listening_segments(started_at);`);
-    run(database, `INSERT INTO schema_version (version) VALUES (1);`);
-  }
-
-  if (from < 2) {
-    // Future migrations go here. Each block runs at most once per database.
-    run(database, `UPDATE schema_version SET version = 2 WHERE version = 1;`);
-  }
+function exec(sql: string, params: SqlValue[] = []): number {
+  const database = getDb();
+  database.run(sql, params);
+  return database.getRowsModified();
 }
 
 /* ---------------------------------------------------------------- tracks */
 
-export function getTracks(): TrackRow[] {
-  const database = getDb();
-  const rows = all<{
-    id: string;
-    file_path: string;
-    file_name: string;
-    fingerprint: string;
-    title: string;
-    artist: string;
-    album: string;
-    duration_sec: number;
-    mime_type: string;
-    file_size: number;
-    last_modified: number;
-    added_at: number;
-    updated_at: number;
-    cover_path: string | null;
-    cover_mime_type: string | null;
-    is_available: number;
-  }>(database, `
-    SELECT id, file_path, file_name, fingerprint, title, artist, album,
-           duration_sec, mime_type, file_size, last_modified, added_at,
-           updated_at, cover_path, cover_mime_type, is_available
-    FROM tracks
-    ORDER BY added_at ASC;
-  `);
+interface TrackDbRow {
+  id: string;
+  file_path: string;
+  file_name: string;
+  title: string;
+  artist: string;
+  album: string;
+  duration_sec: number;
+  mime_type: string;
+  file_size: number;
+  added_at: number;
+  cover_path: string | null;
+  is_managed: number;
+}
 
-  return rows.map((row) => ({
-    id: row.id,
-    source: 'imported',
-    filePath: row.file_path,
-    fileName: row.file_name,
-    fingerprint: row.fingerprint,
-    title: row.title,
-    artist: row.artist,
-    album: row.album,
-    durationSec: row.duration_sec,
-    mimeType: row.mime_type,
-    fileSize: row.file_size,
-    lastModified: row.last_modified,
-    addedAt: row.added_at,
-    updatedAt: row.updated_at,
-    coverPath: row.cover_path ?? undefined,
-    coverMimeType: row.cover_mime_type ?? undefined,
-    isAvailable: row.is_available === 1,
+export function getTracks(): TrackRow[] {
+  return rows<TrackDbRow>(
+    `SELECT id, file_path, file_name, title, artist, album, duration_sec, mime_type,
+            file_size, added_at, cover_path, is_managed
+     FROM tracks ORDER BY added_at ASC, rowid ASC`,
+  ).map((r) => ({
+    id: r.id,
+    filePath: r.file_path,
+    fileName: r.file_name,
+    title: r.title,
+    artist: r.artist,
+    album: r.album,
+    durationSec: Number(r.duration_sec) || 0,
+    mimeType: r.mime_type,
+    fileSize: Number(r.file_size) || 0,
+    addedAt: Number(r.added_at) || 0,
+    hasCover: Boolean(r.cover_path),
+    isManaged: r.is_managed === 1,
+    isAvailable: fs.existsSync(r.file_path),
   }));
 }
 
-export function getCoverPath(trackId: string): string | undefined {
-  const database = getDb();
-  const row = get<{ cover_path: string | null }>(
-    database,
-    `SELECT cover_path FROM tracks WHERE id = ?;`,
-    [trackId],
+export function getTrackPaths(id: string): { filePath: string; coverPath: string | null; isManaged: boolean } | undefined {
+  const r = one<{ file_path: string; cover_path: string | null; is_managed: number }>(
+    'SELECT file_path, cover_path, is_managed FROM tracks WHERE id = ?',
+    [id],
   );
-  return row?.cover_path ?? undefined;
+  return r ? { filePath: r.file_path, coverPath: r.cover_path, isManaged: r.is_managed === 1 } : undefined;
 }
 
-export type ImportedTrackInput = Omit<
-  TrackRow,
-  'id' | 'isAvailable' | 'source' | 'addedAt' | 'updatedAt' | 'fingerprint'
-> & { id?: string; fingerprint?: string };
+export function hasContentHash(hash: string): boolean {
+  return Boolean(one('SELECT 1 AS x FROM tracks WHERE content_hash = ?', [hash]));
+}
 
-export function importTracks(inputs: ImportedTrackInput[]): TrackRow[] {
-  if (inputs.length === 0) return [];
-  const database = getDb();
+export interface NewTrack {
+  filePath: string;
+  fileName: string;
+  contentHash: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationSec: number;
+  mimeType: string;
+  fileSize: number;
+  lastModified: number;
+  coverPath: string | null;
+  coverMimeType: string | null;
+}
+
+export function insertTrack(t: NewTrack): string {
+  const id = crypto.randomUUID();
   const now = Date.now();
-  const created: TrackRow[] = [];
-
-  const insertSql = `
-    INSERT INTO tracks
-      (id, file_path, file_name, fingerprint, title, artist, album, duration_sec,
-       mime_type, file_size, last_modified, added_at, updated_at, cover_path,
-       cover_mime_type, is_available)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1);
-  `;
-
-  for (const input of inputs) {
-    const id = input.id ?? crypto.randomUUID();
-    const fingerprint =
-      input.fingerprint ?? buildFingerprint(input.filePath, input.fileSize, input.lastModified);
-    try {
-      run(database, insertSql, [
-        id,
-        input.filePath,
-        input.fileName,
-        fingerprint,
-        input.title,
-        input.artist,
-        input.album,
-        input.durationSec ?? 0,
-        input.mimeType,
-        input.fileSize,
-        input.lastModified,
-        now,
-        now,
-        input.coverPath ?? null,
-        input.coverMimeType ?? null,
-      ]);
-      created.push({
-        id,
-        source: 'imported',
-        filePath: input.filePath,
-        fileName: input.fileName,
-        fingerprint,
-        title: input.title,
-        artist: input.artist,
-        album: input.album,
-        durationSec: input.durationSec ?? 0,
-        mimeType: input.mimeType,
-        fileSize: input.fileSize,
-        lastModified: input.lastModified,
-        addedAt: now,
-        updatedAt: now,
-        coverPath: input.coverPath,
-        coverMimeType: input.coverMimeType,
-        isAvailable: true,
-      });
-    } catch {
-      // UNIQUE fingerprint violation -> duplicate, skip silently.
-    }
-  }
-
-  persist(database);
-  return created;
-}
-
-export function removeTrack(id: string): boolean {
-  const database = getDb();
-  const { changes } = run(database, `DELETE FROM tracks WHERE id = ?;`, [id]);
-  persist(database);
-  return changes > 0;
-}
-
-export function updateTrackPath(
-  id: string,
-  newPath: string,
-  stat: { size: number; mtime: number },
-): boolean {
-  const database = getDb();
-  const fingerprint = buildFingerprint(newPath, stat.size, stat.mtime);
-  const { changes } = run(
-    database,
-    `UPDATE tracks SET file_path = ?, file_name = ?, fingerprint = ?, file_size = ?,
-     last_modified = ?, updated_at = ?, is_available = 1 WHERE id = ?;`,
+  exec(
+    `INSERT INTO tracks (id, source, file_path, file_name, fingerprint, title, artist, album,
+       duration_sec, mime_type, file_size, last_modified, added_at, updated_at, cover_path,
+       cover_mime_type, is_available, content_hash, is_managed)
+     VALUES (?, 'imported', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1)`,
     [
-      newPath,
-      path.basename(newPath),
-      fingerprint,
-      stat.size,
-      stat.mtime,
-      Date.now(),
-      id,
+      id, t.filePath, t.fileName, `sha256:${t.contentHash}`, t.title, t.artist, t.album,
+      Math.round(t.durationSec), t.mimeType, t.fileSize, t.lastModified, now, now,
+      t.coverPath, t.coverMimeType, t.contentHash,
     ],
   );
-  persist(database);
-  return changes > 0;
+  persist();
+  return id;
 }
 
-export function setTrackAvailable(id: string, available: boolean): void {
-  const database = getDb();
-  run(database, `UPDATE tracks SET is_available = ? WHERE id = ?;`, [available ? 1 : 0, id]);
-  persist(database);
-}
-
-export function updateTrackDuration(
-  id: string,
-  durationSec: number,
-  size: number,
-  mtime: number,
-): boolean {
-  const database = getDb();
-  const { changes } = run(
-    database,
-    `UPDATE tracks SET duration_sec = ?, file_size = ?, last_modified = ?, updated_at = ? WHERE id = ?;`,
-    [durationSec, size, mtime, Date.now(), id],
+export function replaceTrackFile(id: string, t: Pick<NewTrack, 'filePath' | 'fileName' | 'contentHash' | 'fileSize' | 'lastModified'>): boolean {
+  const changed = exec(
+    `UPDATE tracks SET file_path = ?, file_name = ?, fingerprint = ?, content_hash = ?, file_size = ?,
+       last_modified = ?, is_managed = 1, updated_at = ? WHERE id = ?`,
+    [t.filePath, t.fileName, `sha256:${t.contentHash}`, t.contentHash, t.fileSize, t.lastModified, Date.now(), id],
   );
-  persist(database);
-  return changes > 0;
+  persist();
+  return changed > 0;
 }
 
-export function refreshAvailability(): void {
-  const database = getDb();
-  const rows = all<{ id: string; file_path: string }>(
-    database,
-    `SELECT id, file_path FROM tracks;`,
-  );
-  for (const row of rows) {
-    setTrackAvailable(row.id, fs.existsSync(row.file_path));
-  }
+export function deleteTrack(id: string): boolean {
+  const changed = exec('DELETE FROM tracks WHERE id = ?', [id]);
+  persist();
+  return changed > 0;
+}
+
+export function updateTrackDuration(id: string, durationSec: number): void {
+  exec('UPDATE tracks SET duration_sec = ?, updated_at = ? WHERE id = ? AND duration_sec = 0', [
+    Math.round(durationSec),
+    Date.now(),
+    id,
+  ]);
+  persist();
 }
 
 /* ------------------------------------------------------------- wallpaper */
 
-export function getWallpaper(): WallpaperRow | null {
-  const database = getDb();
-  const row = get<{
-    file_path: string | null;
-    file_name: string | null;
-    kind: string | null;
-    mime_type: string | null;
-    file_size: number | null;
-    updated_at: number | null;
-  }>(database, `SELECT file_path, file_name, kind, mime_type, file_size, updated_at FROM wallpaper WHERE id = 'active';`);
-  if (!row) return null;
-  return {
-    filePath: row.file_path ?? undefined,
-    fileName: row.file_name ?? undefined,
-    kind: (row.kind as 'image' | 'video') ?? 'image',
-    mimeType: row.mime_type ?? undefined,
-    fileSize: row.file_size ?? undefined,
-    updatedAt: row.updated_at ?? undefined,
-  };
-}
-
-export function setWallpaper(row: {
+export interface WallpaperDbRow {
   filePath: string;
   fileName: string;
   kind: 'image' | 'video';
-  mimeType: string;
-  fileSize: number;
   updatedAt: number;
-}): void {
-  const database = getDb();
-  run(
-    database,
+}
+
+export function getWallpaperRow(): WallpaperDbRow | null {
+  const r = one<{ file_path: string | null; file_name: string | null; kind: string | null; updated_at: number | null }>(
+    "SELECT file_path, file_name, kind, updated_at FROM wallpaper WHERE id = 'active'",
+  );
+  if (!r?.file_path) return null;
+  return {
+    filePath: r.file_path,
+    fileName: r.file_name ?? path.basename(r.file_path),
+    kind: r.kind === 'video' ? 'video' : 'image',
+    updatedAt: Number(r.updated_at) || 0,
+  };
+}
+
+export function setWallpaperRow(row: { filePath: string; kind: 'image' | 'video'; mimeType: string; fileSize: number }): void {
+  exec(
     `INSERT INTO wallpaper (id, file_path, file_name, kind, mime_type, file_size, updated_at)
      VALUES ('active', ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET
-       file_path = excluded.file_path,
-       file_name = excluded.file_name,
-       kind = excluded.kind,
-       mime_type = excluded.mime_type,
-       file_size = excluded.file_size,
-       updated_at = excluded.updated_at;`,
-    [row.filePath, row.fileName, row.kind, row.mimeType, row.fileSize, row.updatedAt],
+     ON CONFLICT(id) DO UPDATE SET file_path = excluded.file_path, file_name = excluded.file_name,
+       kind = excluded.kind, mime_type = excluded.mime_type, file_size = excluded.file_size,
+       updated_at = excluded.updated_at`,
+    [row.filePath, path.basename(row.filePath), row.kind, row.mimeType, row.fileSize, Date.now()],
   );
-  persist(database);
+  persist();
 }
 
-export function clearWallpaper(): void {
-  const database = getDb();
-  run(database, `DELETE FROM wallpaper WHERE id = 'active';`);
-  persist(database);
+export function clearWallpaperRow(): void {
+  exec("DELETE FROM wallpaper WHERE id = 'active'");
+  persist();
 }
 
-/* ------------------------------------------------------------- preferences */
+/* ------------------------------------------------------------- settings */
+
+/** App-level settings (not UI preferences), e.g. the managed library folder. */
+export function getSetting(key: string): string | null {
+  const r = one<{ value: string }>('SELECT value FROM preferences WHERE key = ?', [`setting:${key}`]);
+  return r ? (JSON.parse(r.value) as string) : null;
+}
+
+export function setSetting(key: string, value: string): void {
+  exec(
+    'INSERT INTO preferences (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    [`setting:${key}`, JSON.stringify(value)],
+  );
+  persist();
+}
 
 export function getPreferences(): Preferences {
-  const database = getDb();
-  const rows = all<{ key: string; value: string }>(database, `SELECT key, value FROM preferences;`);
-  const stored: Record<string, unknown> = {};
-  for (const row of rows) {
+  const prefs: Record<string, unknown> = { ...DEFAULT_PREFS };
+  for (const r of rows<{ key: string; value: string }>('SELECT key, value FROM preferences')) {
+    if (!(r.key in DEFAULT_PREFS)) continue;
     try {
-      stored[row.key] = JSON.parse(row.value);
+      prefs[r.key] = JSON.parse(r.value);
     } catch {
-      // ignore corrupt preference values
+      // ignore a corrupt value; the default stays in place
     }
   }
-  return { ...DEFAULT_PREFS, ...stored } as Preferences;
+  return prefs as unknown as Preferences;
+}
+
+/** Validates every field: the patch comes from the renderer or a migration file. */
+export function sanitizePreferences(input: unknown): Partial<Preferences> {
+  const p = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  const out: Partial<Preferences> = {};
+  const num = (v: unknown, min: number, max: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : undefined;
+  if (typeof p.themeId === 'string' && ['koi-amber', 'deep-moss', 'crimson-slate'].includes(p.themeId)) out.themeId = p.themeId;
+  if (p.contrastMode === 'standard' || p.contrastMode === 'high') out.contrastMode = p.contrastMode;
+  if (p.stillOverride === null || typeof p.stillOverride === 'boolean') out.stillOverride = p.stillOverride;
+  if (num(p.wallpaperDimming, 0, 100) !== undefined) out.wallpaperDimming = num(p.wallpaperDimming, 0, 100);
+  if (num(p.panelOpacity, 40, 100) !== undefined) out.panelOpacity = num(p.panelOpacity, 40, 100);
+  if (p.density === 'compact' || p.density === 'comfortable') out.density = p.density;
+  if (p.accentColor === null || (typeof p.accentColor === 'string' && /^#[0-9a-f]{6}$/i.test(p.accentColor))) out.accentColor = p.accentColor;
+  if (num(p.volume, 0, 1) !== undefined) out.volume = num(p.volume, 0, 1);
+  return out;
 }
 
 export function setPreferences(patch: Partial<Preferences>): Preferences {
-  const database = getDb();
-  const current = getPreferences();
-  const next = { ...current, ...patch };
-  for (const [key, value] of Object.entries(next)) {
-    run(
-      database,
-      `INSERT INTO preferences (key, value) VALUES (?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value;`,
+  for (const [key, value] of Object.entries(sanitizePreferences(patch))) {
+    exec(
+      'INSERT INTO preferences (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
       [key, JSON.stringify(value)],
     );
   }
-  persist(database);
-  return next;
+  persist();
+  return getPreferences();
 }
 
 /* ----------------------------------------------------------- listening */
 
-let sessionId: string | null = null;
-function getSessionId(): string {
-  if (!sessionId) {
-    sessionId = crypto.randomUUID();
-  }
-  return sessionId;
-}
+const sessionId = crypto.randomUUID();
 
-export function recordSegment(segment: ListeningSegmentInput): void {
-  const database = getDb();
-  run(
-    database,
-    `INSERT INTO listening_segments
-       (id, track_id, track_title, track_artist, track_album, started_at, ended_at, duration_sec, session_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
-    [
-      crypto.randomUUID(),
-      segment.trackId,
-      segment.trackTitle,
-      segment.trackArtist,
-      segment.trackAlbum,
-      segment.startedAt,
-      segment.endedAt,
-      segment.durationSec,
-      getSessionId(),
-    ],
+export function recordSegment(s: ListeningSegment): void {
+  exec(
+    `INSERT INTO listening_segments (id, track_id, track_title, track_artist, track_album,
+       started_at, ended_at, duration_sec, session_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [crypto.randomUUID(), s.trackId, s.trackTitle, s.trackArtist, s.trackAlbum, s.startedAt, s.endedAt, s.durationSec, sessionId],
   );
-  persist(database);
+  persist();
 }
 
-export function getListeningStats(): ListeningStats {
-  const database = getDb();
-  const now = new Date();
-  const todayKey = dateKey(now);
-  const weekStart = startOfWeek(now); // Monday
-  const monthStart = startOfMonth(now);
-
-  const rows = all<{
-    track_id: string;
-    track_title: string;
-    track_artist: string;
-    track_album: string;
-    started_at: string;
-    duration_sec: number;
-  }>(database, `SELECT track_id, track_title, track_artist, track_album, started_at, duration_sec FROM listening_segments WHERE duration_sec > 0;`);
-
-  const todaySec = sumByDayKey(rows, todayKey);
-  const weekSec = sumByRangeKeys(rows, dateKey(weekStart), todayKey);
-  const monthSec = sumByRangeKeys(rows, dateKey(monthStart), todayKey);
-  const totalSec = rows.reduce((sum, r) => sum + r.duration_sec, 0);
-
-  const byTrack = new Map<
-    string,
-    { title: string; artist: string; album: string; durationSec: number }
-  >();
-  for (const row of rows) {
-    const existing = byTrack.get(row.track_id);
-    if (existing) {
-      existing.durationSec += row.duration_sec;
-    } else {
-      byTrack.set(row.track_id, {
-        title: row.track_title,
-        artist: row.track_artist,
-        album: row.track_album,
-        durationSec: row.duration_sec,
-      });
-    }
-  }
-  const topTracks = Array.from(byTrack.entries())
-    .map(([trackId, info]) => ({ trackId, ...info }))
-    .sort((a, b) => b.durationSec - a.durationSec)
-    .slice(0, 10);
-
-  return { todaySec, weekSec, monthSec, totalSec, topTracks };
-}
-
-function startOfWeek(d: Date): Date {
-  // Weeks run Monday through Sunday.
-  const result = new Date(d);
-  const day = result.getDay(); // 0 = Sunday
-  const mondayOffset = day === 0 ? -6 : 1 - day;
-  result.setDate(result.getDate() + mondayOffset);
-  result.setHours(0, 0, 0, 0);
-  return result;
-}
-
-function startOfMonth(d: Date): Date {
-  const result = new Date(d);
-  result.setDate(1);
-  result.setHours(0, 0, 0, 0);
-  return result;
-}
-
-function dateKey(d: Date): string {
-  // Local calendar date (the definition of "today/this week/this month" used by
-  // the listening dashboard).
+/** Local calendar date key, e.g. 2026-12-13. */
+export function dateKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function rowDateKey(isoUtc: string): string {
-  return dateKey(new Date(isoUtc));
+/** Monday of the week containing d (weeks run Monday to Sunday). */
+export function startOfWeek(d: Date): Date {
+  const r = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  r.setDate(r.getDate() - ((r.getDay() + 6) % 7));
+  return r;
 }
 
-function sumByDayKey(
-  rows: { started_at: string; duration_sec: number }[],
-  todayKey: string,
-): number {
-  return rows.reduce((sum, row) => {
-    return rowDateKey(row.started_at) === todayKey ? sum + row.duration_sec : sum;
-  }, 0);
+export function computeStats(
+  segs: Array<{ track_id: string; track_title: string; track_artist: string; track_album: string; started_at: string; duration_sec: number }>,
+  now: Date,
+): ListeningStats {
+  const today = dateKey(now);
+  const weekStart = dateKey(startOfWeek(now));
+  const monthStart = dateKey(new Date(now.getFullYear(), now.getMonth(), 1));
+  const days: ListeningStats['days'] = [];
+  for (let i = 6; i >= 0; i -= 1) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    days.push({ date: dateKey(d), label: d.toLocaleDateString(undefined, { weekday: 'short' }), seconds: 0 });
+  }
+  const byDay = new Map(days.map((d) => [d.date, d]));
+  const byTrack = new Map<string, ListeningStats['topTracks'][number]>();
+  const stats = { todaySec: 0, weekSec: 0, monthSec: 0, totalSec: 0 };
+
+  for (const s of segs) {
+    const sec = Number(s.duration_sec);
+    if (!(sec > 0)) continue;
+    const key = dateKey(new Date(s.started_at));
+    stats.totalSec += sec;
+    if (key === today) stats.todaySec += sec;
+    if (key >= weekStart && key <= today) stats.weekSec += sec;
+    if (key >= monthStart && key <= today) stats.monthSec += sec;
+    const day = byDay.get(key);
+    if (day) day.seconds += sec;
+    const t = byTrack.get(s.track_id);
+    if (t) t.seconds += sec;
+    else byTrack.set(s.track_id, { trackId: s.track_id, title: s.track_title, artist: s.track_artist, album: s.track_album, seconds: sec });
+  }
+  const topTracks = [...byTrack.values()].sort((a, b) => b.seconds - a.seconds).slice(0, 10);
+  return { ...stats, days, topTracks };
 }
 
-function sumByRangeKeys(
-  rows: { started_at: string; duration_sec: number }[],
-  startKey: string,
-  endKey: string,
-): number {
-  return rows.reduce((sum, row) => {
-    const day = rowDateKey(row.started_at);
-    return day >= startKey && day <= endKey ? sum + row.duration_sec : sum;
-  }, 0);
-}
-
-/**
- * Stable duplicate fingerprint: normalized absolute path + file size +
- * modification time (mtimeMs). Normalization lower-cases the path and collapses
- * separators so the same file reached through different casing is detected as a
- * duplicate. Documented in docs/STORAGE.md.
- *
- * Note: this differs from the browser prototype's fingerprint
- * (name.lowercase() :: size :: lastModified) because desktop imports are
- * addressed by their stable local path rather than by a File object.
- */
-export function buildFingerprint(filePath: string, size: number, mtime: number): string {
-  const normalized = path.normalize(filePath).toLowerCase();
-  return `${normalized}::${size}::${mtime}`;
+export function getListeningStats(): ListeningStats {
+  return computeStats(
+    rows('SELECT track_id, track_title, track_artist, track_album, started_at, duration_sec FROM listening_segments'),
+    new Date(),
+  );
 }

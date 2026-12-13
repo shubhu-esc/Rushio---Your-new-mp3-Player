@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { WALLPAPER_ACCEPT_ATTR } from '../utils/mediaSupport';
 import { CloseIcon, KoiIcon, SettingsIcon } from './Icons';
+import type { AppInfo, MigrationResult } from '../storage/storageService';
 import './SettingsModal.css';
 
 export type ThemeId = 'koi-amber' | 'deep-moss' | 'crimson-slate';
@@ -37,13 +38,12 @@ export interface SettingsModalProps {
   wallpaperBusy: boolean;
   wallpaperError: string | null;
   migrationProgress: { current: number; total: number; fileName: string } | null;
-  migrationResult: {
-    imported: number;
-    duplicates: number;
-    failed: number;
-    wallpaper: boolean;
-    preferences: boolean;
-  } | null;
+  migrationResult: MigrationResult | null;
+  appInfo: AppInfo | null;
+  exportStatus: string | null;
+  canExport: boolean;
+  onChooseLibraryFolder: () => void;
+  onOpenLibraryFolder: () => void;
   onClose: () => void;
   onSelectTheme: (theme: ThemeId) => void;
   onToggleStillBackground: (still: boolean) => void;
@@ -84,11 +84,6 @@ const THEME_OPTIONS: Array<{
   },
 ];
 
-const STORAGE_LOCATION = {
-  browser: "browser's IndexedDB on this device",
-  electron: 'local database under Valor app data (no media blobs)',
-};
-
 export function SettingsModal({
   open,
   isElectron,
@@ -117,12 +112,13 @@ export function SettingsModal({
   migrationResult,
   onCancelMigration,
   onDismissMigrationResult,
+  appInfo,
+  exportStatus,
+  canExport,
+  onChooseLibraryFolder,
+  onOpenLibraryFolder,
 }: SettingsModalProps) {
   const wallpaperInputRef = useRef<HTMLInputElement | null>(null);
-
-  const handleExportBrowser = async () => {
-    await onExportBrowserLibrary();
-  };
 
   useEffect(() => {
     if (!open) return;
@@ -153,7 +149,7 @@ export function SettingsModal({
         <div className="settings-header">
           <div className="settings-title-wrap">
             <SettingsIcon size={18} />
-            <h2 id="settings-modal-title">Valor Appearance &amp; Background</h2>
+            <h2 id="settings-modal-title">Valor Settings</h2>
           </div>
           <button
             type="button"
@@ -166,11 +162,47 @@ export function SettingsModal({
         </div>
 
         <div className="settings-body">
+          {isElectron && appInfo && (
+            <section className="settings-group">
+              <h3>Media Folder &amp; Data</h3>
+              <p className="settings-hint">
+                Imported music is copied into <strong>Music</strong> and wallpapers into{' '}
+                <strong>Wallpapers</strong> inside this folder. Changing it applies to new imports;
+                files already copied stay where they are.
+              </p>
+              <div className="settings-wallpaper-box">
+                <div className="settings-wallpaper-status">
+                  <strong className="settings-path" title={appInfo.libraryFolder}>{appInfo.libraryFolder}</strong>
+                  <span>
+                    {appInfo.libraryFolder === appInfo.defaultLibraryFolder
+                      ? 'Default location'
+                      : `Default: ${appInfo.defaultLibraryFolder}`}
+                  </span>
+                </div>
+                <div className="settings-wallpaper-actions">
+                  <button type="button" className="settings-btn-primary" onClick={onChooseLibraryFolder}>
+                    Change Folder…
+                  </button>
+                  <button type="button" className="settings-btn-secondary" onClick={onOpenLibraryFolder}>
+                    Open
+                  </button>
+                </div>
+              </div>
+              <p className="settings-hint settings-path">
+                Database &amp; settings: {appInfo.databasePath}
+                <br />
+                Artwork cache (safe to delete, rebuilt automatically): {appInfo.coverCacheFolder}
+              </p>
+            </section>
+          )}
+
           <section className="settings-group">
             <h3>Local Wallpaper</h3>
             <p className="settings-hint">
-              Choose a local image or muted looping video as the Valor background. The wallpaper
-              file is not copied or modified; Valor reads it from its original location.
+              Choose a local image or a muted, looping video as the Valor background.{' '}
+              {isElectron
+                ? "Valor copies it into the Wallpapers folder inside its media folder, so it keeps working if the original is moved. The original is never changed."
+                : 'The browser version keeps a copy in this browser\'s storage.'}
             </p>
             <div className="settings-wallpaper-box">
               <div className="settings-wallpaper-status">
@@ -435,62 +467,68 @@ export function SettingsModal({
 
           <section className="settings-group">
             <h3>Library Migration (Browser → Desktop)</h3>
-            <p className="settings-hint">
-              Move an existing Valor browser library into this desktop app. The export contains
-              tracks, cover art, wallpaper, and preferences. Media blobs are copied into a folder
-              you choose; the browser copy is never touched or deleted.
-            </p>
-            <div className="settings-migration-box">
-              {!isElectron && migrationProgress === null && (
-                <>
+            {!isElectron ? (
+              <>
+                <p className="settings-hint">
+                  Step 1 of 2: export this browser library to a folder. The export holds your
+                  tracks, cover art, wallpaper and preferences. Nothing in this browser is changed
+                  or deleted.
+                </p>
+                <div className="settings-migration-box">
                   <button
                     type="button"
                     className="settings-btn-primary"
-                    disabled={!!migrationResult}
-                    onClick={() => void handleExportBrowser()}
+                    disabled={!canExport}
+                    onClick={() => void onExportBrowserLibrary()}
                   >
-                    {migrationResult ? 'Export ready' : 'Export Browser Library'}
+                    Export Browser Library…
                   </button>
-                  <p className="settings-hint">
-                    Downloads a JSON export of your browser library. Import that file in the Valor
-                    desktop app.
+                </div>
+                {!canExport && (
+                  <p className="settings-error-text" role="alert">
+                    This browser cannot save folders. Open Valor in a current Chrome or Edge to
+                    export. Your library stays here until you do.
                   </p>
-                </>
-              )}
-              {isElectron && migrationProgress === null && (
-                <>
+                )}
+                {exportStatus && (
+                  <p className="settings-hint" role="status" aria-live="polite">
+                    {exportStatus}
+                  </p>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="settings-hint">
+                  Step 2 of 2: choose a folder made by &quot;Export Browser Library&quot; in the
+                  browser version. Valor asks you to confirm the destination, copies the media into
+                  its media folder and skips tracks it already has. You can run it again safely;
+                  the browser version and its data are never touched.
+                </p>
+                <div className="settings-migration-box">
                   <button
                     type="button"
                     className="settings-btn-primary"
-                    disabled={!!migrationResult}
+                    disabled={!!migrationProgress}
                     onClick={onImportBrowserLibrary}
                   >
-                    {migrationResult ? 'Import again' : 'Import from Browser Export'}
+                    Import Browser Export…
                   </button>
-                  <p className="settings-hint">
-                    Choose the exported JSON file, then a destination folder for the media copies.
-                  </p>
-                </>
-              )}
-            </div>
+                </div>
+              </>
+            )}
 
             {migrationProgress && (
               <div className="import-progress-banner" role="status" aria-live="polite">
                 <div className="import-progress-top">
                   <span>
-                    Importing {migrationProgress.current} of {migrationProgress.total}:{' '}
+                    Migrating {migrationProgress.current} of {migrationProgress.total}:{' '}
                     <strong>{migrationProgress.fileName}</strong>
-                  </span>
-                  <span>
-                    {Math.round(
-                      (migrationProgress.current / migrationProgress.total) * 100,
-                    )}%
                   </span>
                   <button
                     type="button"
                     className="import-cancel-btn"
                     onClick={onCancelMigration}
-                    aria-label="Cancel import"
+                    aria-label="Cancel migration"
                   >
                     Cancel
                   </button>
@@ -499,9 +537,7 @@ export function SettingsModal({
                   <div
                     className="import-progress-fill"
                     style={{
-                      width: `${Math.round(
-                        (migrationProgress.current / migrationProgress.total) * 100,
-                      )}%`,
+                      width: `${migrationProgress.total > 0 ? Math.round((migrationProgress.current / migrationProgress.total) * 100) : 0}%`,
                     }}
                   />
                 </div>
@@ -509,20 +545,32 @@ export function SettingsModal({
             )}
 
             {migrationResult && (
-              <div className="prototype-banner" role="status">
+              <div
+                className={`prototype-banner ${migrationResult.complete ? '' : 'is-error'}`}
+                role={migrationResult.complete ? 'status' : 'alert'}
+              >
                 <div className="prototype-banner-body">
                   <span>
-                    Migration finished: {migrationResult.imported} imported,{' '}
-                    {migrationResult.duplicates} duplicate(s) skipped,{migrationResult.failed}
-                    failed. {migrationResult.wallpaper ? 'Wallpaper restored.' : ''}{' '}
-                    {migrationResult.preferences ? 'Preferences restored.' : ''}
+                    {migrationResult.complete
+                      ? 'Migration complete. '
+                      : migrationResult.cancelled
+                        ? 'Migration cancelled. It is NOT complete; run it again to finish (already copied tracks are skipped). '
+                        : 'Migration finished with problems. It is NOT complete; the browser version still has everything. '}
+                    {migrationResult.imported} of {migrationResult.total} imported,{' '}
+                    {migrationResult.duplicates} already in the library, {migrationResult.failed}{' '}
+                    failed.
+                    {migrationResult.wallpaper ? ' Wallpaper restored.' : ''}
+                    {migrationResult.preferences ? ' Preferences restored.' : ''}
                   </span>
+                  {migrationResult.errors.length > 0 && (
+                    <ul className="prototype-banner-details">
+                      {migrationResult.errors.slice(0, 6).map((e) => (
+                        <li key={e}>{e}</li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={onDismissMigrationResult}
-                  aria-label="Dismiss message"
-                >
+                <button type="button" onClick={onDismissMigrationResult} aria-label="Dismiss message">
                   <CloseIcon size={14} />
                 </button>
               </div>
@@ -530,10 +578,11 @@ export function SettingsModal({
           </section>
 
           <div className="settings-prototype-note">
-            <strong>Local-Only Storage:</strong> Imported tracks, album art, wallpapers, and
-            preferences stay on this device. Original music files are never modified, moved, or
-            deleted by Valor. Removing a track only removes its library entry.
-            {` Storage: ${STORAGE_LOCATION[isElectron ? 'electron' : 'browser']}.`}
+            <strong>Local-only storage:</strong> nothing is uploaded. Original music and wallpaper
+            files are never modified, moved or deleted by Valor.{' '}
+            {isElectron
+              ? 'Valor works on its own copies in the media folder above. Removing a track only removes the library entry unless you also choose to delete Valor\'s copy.'
+              : "This browser version stores its library in the browser's IndexedDB on this device."}
           </div>
         </div>
       </div>

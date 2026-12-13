@@ -44,31 +44,41 @@ import {
   saveStoredWallpaper,
   type StoredTrackRecord,
 } from './storage/valorDb';
-import type { Preferences } from '../electron/lib/valor-api-types';
 import {
-  getLibraryTracks,
   isElectron,
-  pickAudioFiles,
-  pickFile,
-  pickFolder,
-  pickWallpaper,
+  getDesktopTracks,
+  getDesktopWallpaper,
+  chooseDesktopWallpaper,
   importFiles as serviceImportFiles,
   importFolder as serviceImportFolder,
   cancelOperation as serviceCancelImport,
   removeLibraryTrack,
-  locateLibraryTrack,
+  relinkTrack,
+  updateTrackDuration,
   getAppPreferences,
   saveAppPreferences,
-  getAppWallpaper,
-  saveAppWallpaper,
   clearAppWallpaper,
   recordListeningSegment,
-  importBrowserLibrary,
+  flushListeningSegment,
+  getAppListeningStats,
+  getAppInfo,
+  chooseLibraryFolder,
+  openLibraryFolder,
+  migrateBrowserExport,
   exportBrowserLibrary,
+  canExportBrowserLibrary,
   nextRequestId,
-  type ImportSummary,
-  type LibraryTrack as StoredLibraryTrack,
+  mediaUrl,
+  coverUrl as desktopCoverUrl,
+  wallpaperUrl,
+  type AppInfo,
+  type DesktopTrack,
+  type ImportResult,
+  type ListeningStats,
+  type MigrationResult,
+  type Preferences,
 } from './storage/storageService';
+import { ListeningDashboard } from './components/ListeningDashboard';
 import {
   AUDIO_ACCEPT_ATTR,
   detectWallpaperKind,
@@ -137,27 +147,39 @@ interface ImportedTrackView {
   coverUrl?: string;
 }
 
-function tracksToViews(tracks: StoredLibraryTrack[]): ImportedTrackView[] {
-  return tracks.map((track) => ({
-    record: {
-      id: track.id,
-      fingerprint: '',
-      fileName: track.fileName,
-      filePath: track.filePath,
-      title: track.title,
-      artist: track.artist,
-      album: track.album,
-      durationSec: track.durationSec,
-      mimeType: track.mimeType,
-      fileSize: track.fileSize,
-      lastModified: track.lastModified,
-      addedAt: track.addedAt,
-      coverUrl: track.coverUrl,
-      audioUrl: track.audioUrl,
-      isAvailable: track.isAvailable,
-    },
-    coverUrl: track.coverUrl,
-  }));
+function tracksToViews(tracks: DesktopTrack[]): ImportedTrackView[] {
+  return tracks.map((track) => {
+    const cover = track.hasCover ? desktopCoverUrl(track.id) : undefined;
+    return {
+      record: {
+        id: track.id,
+        fingerprint: '',
+        fileName: track.fileName,
+        filePath: track.filePath,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        durationSec: track.durationSec,
+        mimeType: track.mimeType,
+        fileSize: track.fileSize,
+        lastModified: 0,
+        addedAt: track.addedAt,
+        coverUrl: cover,
+        audioUrl: mediaUrl(track.id),
+        isAvailable: track.isAvailable,
+      },
+      coverUrl: cover,
+    };
+  });
+}
+
+function summarizeImport(r: ImportResult): string {
+  const parts = [`Imported ${r.imported} track${r.imported === 1 ? '' : 's'}`];
+  if (r.duplicates) parts.push(`${r.duplicates} duplicate${r.duplicates === 1 ? '' : 's'} skipped`);
+  if (r.unsupported) parts.push(`${r.unsupported} unsupported`);
+  if (r.failed) parts.push(`${r.failed} failed`);
+  if (r.cancelled) parts.push('cancelled');
+  return parts.join(' · ');
 }
 
 interface ImportProgressState {
@@ -264,14 +286,13 @@ export function App() {
     total: number;
     fileName: string;
   } | null>(null);
-  const [migrationResult, setMigrationResult] = useState<{
-    imported: number;
-    duplicates: number;
-    failed: number;
-    wallpaper: boolean;
-    preferences: boolean;
-  } | null>(null);
+  const [migrationResult, setMigrationResult] = useState<MigrationResult | null>(null);
   const [migrationRequestId, setMigrationRequestId] = useState<string | null>(null);
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const [volume, setVolume] = useState<number>(browserPrefs.volume ?? 0.8);
+  const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
+  const [listeningStats, setListeningStats] = useState<ListeningStats | null>(null);
+  const [prefsLoaded, setPrefsLoaded] = useState(!isElectronApp);
 
   const [importedViews, setImportedViews] = useState<ImportedTrackView[]>([]);
   const [libraryLoading, setLibraryLoading] = useState(true);
@@ -306,7 +327,12 @@ export function App() {
   // recorded as listening time.
   const listeningRef = useRef<{
     trackId: string;
-    startedAtSec: number;
+    title: string;
+    artist: string;
+    album: string;
+    startedAt: string;
+    playedSec: number;
+    lastPos: number;
   } | null>(null);
 
   const stillBackground = stillOverride ?? prefersReducedMotion;
@@ -332,15 +358,22 @@ export function App() {
     } else {
       root.style.removeProperty('--accent-custom');
     }
-    void saveAppPreferences({
-      themeId,
-      contrastMode,
-      stillOverride,
-      wallpaperDimming,
-      panelOpacity,
-      density,
-      accentColor,
-    });
+    if (audioRef.current) audioRef.current.volume = volume;
+    // Never write defaults over saved settings before they have been loaded.
+    if (!prefsLoaded) return;
+    const timer = window.setTimeout(() => {
+      void saveAppPreferences({
+        themeId,
+        contrastMode,
+        stillOverride,
+        wallpaperDimming,
+        panelOpacity,
+        density,
+        accentColor,
+        volume,
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
   }, [
     themeId,
     contrastMode,
@@ -349,6 +382,8 @@ export function App() {
     panelOpacity,
     density,
     accentColor,
+    volume,
+    prefsLoaded,
   ]);
 
   // Hydrate preferences, library, and wallpaper on startup.
@@ -374,19 +409,31 @@ export function App() {
           setPanelOpacity(prefs.panelOpacity ?? 100);
           setDensity((prefs.density ?? 'comfortable') as 'compact' | 'comfortable');
           setAccentColor(prefs.accentColor ?? null);
+          setVolume(typeof prefs.volume === 'number' ? prefs.volume : 0.8);
+          setPrefsLoaded(true);
         }
 
         if (isElectronApp) {
-          const [tracks, storedWallpaper] = await Promise.all([
-            getLibraryTracks(),
-            getAppWallpaper(),
+          const [tracks, storedWallpaper, info, stats] = await Promise.all([
+            getDesktopTracks(),
+            getDesktopWallpaper(),
+            getAppInfo(),
+            getAppListeningStats(),
           ]);
           nextViews = tracksToViews(tracks);
-          if (storedWallpaper && storedWallpaper.url) {
+          if (!cancelled) {
+            setAppInfo(info);
+            setListeningStats(stats);
+          }
+          if (storedWallpaper?.missing) {
+            setWallpaperError(
+              `The saved wallpaper "${storedWallpaper.fileName}" is missing from Valor's Wallpapers folder, so the default pond is shown.`,
+            );
+          } else if (storedWallpaper) {
             wallpaper = {
-              url: storedWallpaper.url,
+              url: wallpaperUrl(storedWallpaper),
               kind: storedWallpaper.kind,
-              fileName: storedWallpaper.fileName ?? '',
+              fileName: storedWallpaper.fileName,
             };
           }
         } else {
@@ -423,6 +470,7 @@ export function App() {
         }
       } catch (err) {
         if (!cancelled) {
+          setPrefsLoaded(!isElectronApp); // desktop: keep saved settings safe if loading failed
           setStatusBanner({
             tone: 'error',
             message:
@@ -623,11 +671,50 @@ export function App() {
     return libraryTracks.find((t) => t.id === selectedTrackId) ?? null;
   }, [libraryTracks, selectedTrackId]);
 
+  const activeTrackRef = useRef<LibraryTrack | null>(null);
+  useEffect(() => {
+    activeTrackRef.current = activeTrack;
+  }, [activeTrack]);
+
+  // Closes the open listening segment and stores the seconds of audio that
+  // actually played (pauses and seek jumps are never counted).
+  const endListening = useCallback((sync = false) => {
+    const seg = listeningRef.current;
+    listeningRef.current = null;
+    if (!seg || seg.playedSec < 1) return;
+    const payload = {
+      trackId: seg.trackId,
+      trackTitle: seg.title,
+      trackArtist: seg.artist,
+      trackAlbum: seg.album,
+      startedAt: seg.startedAt,
+      endedAt: new Date().toISOString(),
+      durationSec: Math.round(seg.playedSec * 10) / 10,
+    };
+    if (sync) flushListeningSegment(payload);
+    else void recordListeningSegment(payload).catch(() => {});
+  }, []);
+
+  const applyDuration = useCallback(
+    (id: string, sec: number) => {
+      setImportedViews((prev) =>
+        prev.map((v) =>
+          v.record.id === id && v.record.durationSec <= 0
+            ? { ...v, record: { ...v.record, durationSec: sec } }
+            : v,
+        ),
+      );
+      if (isElectronApp) void updateTrackDuration(id, sec).catch(() => {});
+    },
+    [isElectronApp],
+  );
+
   // Helper to load and optionally play a real imported audio record
   const loadAudioForTrack = useCallback(
     (trackId: string, shouldPlay: boolean) => {
       const audio = audioRef.current;
       if (!audio) return;
+      endListening();
 
       const found = importedViews.find((v) => v.record.id === trackId);
       if (!found) {
@@ -635,10 +722,10 @@ export function App() {
         audio.pause();
         audio.removeAttribute('src');
         audio.load();
-        if (activeAudioUrlRef.current) {
+        if (activeAudioUrlRef.current && !isElectronApp) {
           URL.revokeObjectURL(activeAudioUrlRef.current);
-          activeAudioUrlRef.current = null;
         }
+        activeAudioUrlRef.current = null;
         setIsPlaying(false);
         setCurrentTimeSec(0);
         return;
@@ -683,7 +770,7 @@ export function App() {
         setIsPlaying(false);
       }
     },
-    [importedViews],
+    [importedViews, endListening, isElectronApp],
   );
 
   const handleSelectTrack = (track: LibraryTrack) => {
@@ -806,120 +893,124 @@ export function App() {
     [activeTrack, filteredTracks, libraryTracks, loadAudioForTrack],
   );
 
-  // Audio element event listeners
+  // Audio element event listeners (one <audio> element for the whole app)
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
     const onTimeUpdate = () => {
       setCurrentTimeSec(audio.currentTime || 0);
-    };
-    const listeningPayload = (segment: {
-      trackId: string;
-      startedAtSec: number;
-      endedAtSec: number;
-    }) => ({
-      trackId: segment.trackId,
-      trackTitle: activeTrack?.title ?? '',
-      trackArtist: activeTrack?.artistName ?? '',
-      trackAlbum: activeTrack?.albumTitle ?? '',
-      startedAt: new Date(segment.startedAtSec * 1000).toISOString(),
-      endedAt: new Date(segment.endedAtSec * 1000).toISOString(),
-      durationSec: Math.max(0, segment.endedAtSec - segment.startedAtSec),
-    });
-
-    const endListeningSegment = (endedAtSec: number) => {
-      const segment = listeningRef.current;
-      if (!segment) return;
-      listeningRef.current = null;
-      const payload = listeningPayload({ ...segment, endedAtSec });
-      if (payload.durationSec > 0) {
-        void recordListeningSegment(payload);
-      }
-    };
-
-    const startListeningSegment = () => {
-      if (!activeTrack || activeTrack.source !== 'imported' || !activeTrack.isAvailable) {
+      const track = activeTrackRef.current;
+      if (audio.paused || !track || track.source !== 'imported') return;
+      const seg = listeningRef.current;
+      if (!seg || seg.trackId !== track.id) {
+        endListening();
+        listeningRef.current = {
+          trackId: track.id,
+          title: track.title,
+          artist: track.artistName,
+          album: track.albumTitle,
+          startedAt: new Date().toISOString(),
+          playedSec: 0,
+          lastPos: audio.currentTime,
+        };
         return;
       }
-      endListeningSegment(Date.now() / 1000);
-      listeningRef.current = {
-        trackId: activeTrack.id,
-        startedAtSec: Date.now() / 1000,
-      };
+      const delta = audio.currentTime - seg.lastPos;
+      if (delta > 0 && delta < 2) seg.playedSec += delta; // larger jumps are seeks
+      seg.lastPos = audio.currentTime;
     };
-
+    const onSeeked = () => {
+      if (listeningRef.current) listeningRef.current.lastPos = audio.currentTime;
+    };
     const onEnded = () => {
       setIsPlaying(false);
-      endListeningSegment(Date.now() / 1000);
+      endListening();
       handleStepTrack(1);
     };
     const onPause = () => {
       setIsPlaying(false);
-      endListeningSegment(Date.now() / 1000);
+      endListening();
     };
-    const onPlay = () => {
-      setIsPlaying(true);
-      startListeningSegment();
-    };
-    const onSeeking = () => {
-      // A seek jump is not listening time: close the open segment at the
-      // seek position; a new segment starts when playback resumes.
-      endListeningSegment(Date.now() / 1000);
+    const onPlay = () => setIsPlaying(true);
+    const onLoadedMetadata = () => {
+      const track = activeTrackRef.current;
+      if (!track || track.source !== 'imported' || track.durationSec > 0) return;
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        applyDuration(track.id, audio.duration);
+      }
     };
     const onError = () => {
+      if (!audio.getAttribute('src')) return; // cleared on purpose
       setIsPlaying(false);
       listeningRef.current = null;
+      const title = activeTrackRef.current?.title ?? 'This track';
       setStatusBanner({
         tone: 'error',
-        message: 'The active audio file could not be played or is unreadable.',
+        message: `"${title}" could not be played: the file is missing, unreadable, or in a format this PC cannot decode.`,
       });
     };
 
     audio.addEventListener('timeupdate', onTimeUpdate);
+    audio.addEventListener('seeked', onSeeked);
     audio.addEventListener('ended', onEnded);
     audio.addEventListener('pause', onPause);
     audio.addEventListener('play', onPlay);
-    audio.addEventListener('seeking', onSeeking);
+    audio.addEventListener('loadedmetadata', onLoadedMetadata);
     audio.addEventListener('error', onError);
 
     return () => {
       audio.removeEventListener('timeupdate', onTimeUpdate);
+      audio.removeEventListener('seeked', onSeeked);
       audio.removeEventListener('ended', onEnded);
       audio.removeEventListener('pause', onPause);
       audio.removeEventListener('play', onPlay);
-      audio.removeEventListener('seeking', onSeeking);
+      audio.removeEventListener('loadedmetadata', onLoadedMetadata);
       audio.removeEventListener('error', onError);
     };
-  }, [handleStepTrack]);
+  }, [handleStepTrack, endListening, applyDuration]);
 
-  // Best-effort flush of the current listening segment when the window closes.
+  // Flush the open listening segment synchronously when the window closes.
   useEffect(() => {
-    const onBeforeUnload = () => {
-      const segment = listeningRef.current;
-      const audio = audioRef.current;
-      if (!segment || !audio) return;
-      listeningRef.current = null;
-      const durationSec = Math.max(0, Date.now() / 1000 - segment.startedAtSec);
-      if (durationSec <= 0) return;
-      const payload = {
-        trackId: segment.trackId,
-        trackTitle: activeTrack?.title ?? '',
-        trackArtist: activeTrack?.artistName ?? '',
-        trackAlbum: activeTrack?.albumTitle ?? '',
-        startedAt: new Date(segment.startedAtSec * 1000).toISOString(),
-        endedAt: new Date().toISOString(),
-        durationSec,
-      };
-      if (isElectronApp) {
-        window.valorAPI.flushListening(payload);
-      } else {
-        void recordListeningSegment(payload);
-      }
-    };
+    const onBeforeUnload = () => endListening(true);
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [activeTrack, isElectronApp]);
+  }, [endListening]);
+
+  // Refresh the dashboard numbers whenever playback stops or the view changes.
+  useEffect(() => {
+    if (!isElectronApp || isPlaying) return;
+    const timer = window.setTimeout(() => {
+      void getAppListeningStats().then(setListeningStats).catch(() => {});
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [isElectronApp, isPlaying, activeNav, selectedTrackId]);
+
+  // Desktop: fill in durations the tags did not provide, one file at a time.
+  useEffect(() => {
+    if (!isElectronApp) return;
+    const pending = importedViews.filter((v) => v.record.durationSec <= 0 && v.record.isAvailable && v.record.audioUrl);
+    if (pending.length === 0) return;
+    let stop = false;
+    const probe = new Audio();
+    probe.preload = 'metadata';
+    void (async () => {
+      for (const v of pending) {
+        if (stop) break;
+        const sec = await new Promise<number>((resolve) => {
+          probe.onloadedmetadata = () => resolve(probe.duration);
+          probe.onerror = () => resolve(0);
+          probe.src = v.record.audioUrl!;
+        });
+        if (!stop && Number.isFinite(sec) && sec > 0) applyDuration(v.record.id, sec);
+      }
+      probe.removeAttribute('src');
+    })();
+    return () => {
+      stop = true;
+    };
+    // Re-run only when the set of tracks changes, not when a duration is filled in.
+  }, [isElectronApp, importedViews.length]);
 
   const handleImportFiles = async (fileList: FileList | null, fromFolder: boolean) => {
     if (!fileList || fileList.length === 0) return;
@@ -1063,62 +1154,60 @@ export function App() {
     });
   };
 
-  const handleImportPaths = async (paths: string[], fromFolder: boolean) => {
-    if (paths.length === 0) return;
-    setImportProgress(null);
+  const refreshLibrary = useCallback(async () => {
+    if (!isElectronApp) return;
+    setImportedViews(tracksToViews(await getDesktopTracks()));
+  }, [isElectronApp]);
+
+  const handleDesktopImport = async (fromFolder: boolean) => {
     const requestId = nextRequestId(fromFolder ? 'impf' : 'imp');
     setImportRequestId(requestId);
-    let summary: ImportSummary;
+    const onProgress = (p: { current: number; total: number; fileName: string }) =>
+      setImportProgress({ current: p.current, total: p.total, fileName: p.fileName });
+    let summary: ImportResult | null;
     try {
-      if (fromFolder) {
-        summary = await serviceImportFolder(
-          paths[0],
-          (p) => setImportProgress({ current: p.current, total: p.total, fileName: p.fileName }),
-          requestId,
-        );
-      } else {
-        summary = await serviceImportFiles(
-          paths,
-          (p) => setImportProgress({ current: p.current, total: p.total, fileName: p.fileName }),
-          requestId,
-        );
-      }
+      summary = fromFolder
+        ? await serviceImportFolder(requestId, onProgress)
+        : await serviceImportFiles(requestId, onProgress);
+    } catch (err) {
+      summary = {
+        imported: 0, duplicates: 0, unsupported: 0, failed: 1, cancelled: false,
+        errors: [err instanceof Error ? err.message : 'Import failed.'],
+      };
     } finally {
       setImportProgress(null);
-      if (importRequestId === requestId) setImportRequestId(null);
+      setImportRequestId(null);
     }
-
-    if (isElectronApp) {
-      await refreshLibrary();
-    }
-
-    const summaryParts: string[] = [];
+    if (!summary) return; // dialog cancelled
+    await refreshLibrary();
     if (summary.imported > 0) {
-      summaryParts.push(
-        `Imported ${summary.imported} track${summary.imported === 1 ? '' : 's'}`,
-      );
-    }
-    if (summary.duplicates > 0) {
-      summaryParts.push(`${summary.duplicates} duplicate(s) skipped`);
-    }
-    if (summary.nonAudio > 0) {
-      summaryParts.push(`${summary.nonAudio} non-audio skipped`);
-    }
-    if (summary.failed > 0) {
-      summaryParts.push(`${summary.failed} failed`);
+      setActiveNav('songs');
+      setSelectedAlbumFilter(null);
+      setSelectedArtistFilter(null);
     }
     setStatusBanner({
       tone: summary.failed > 0 ? 'error' : 'info',
-      message: summaryParts.join(' · ') || 'Import finished.',
-      details: summary.errors.length > 0 ? summary.errors.slice(0, 5) : undefined,
+      message: `${summarizeImport(summary)}. Copies are saved in Valor's media folder; your originals are untouched.`,
+      details: summary.errors.length > 0 ? summary.errors.slice(0, 8) : undefined,
     });
   };
 
-  const refreshLibrary = useCallback(async () => {
-    if (!isElectronApp) return;
-    const tracks = await getLibraryTracks();
-    setImportedViews(tracksToViews(tracks));
-  }, []);
+  const stopIfActive = (trackId: string) => {
+    if (selectedTrackId !== trackId) return;
+    const audio = audioRef.current;
+    if (audio) {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    }
+    if (!isElectronApp && activeAudioUrlRef.current) {
+      URL.revokeObjectURL(activeAudioUrlRef.current);
+    }
+    activeAudioUrlRef.current = null;
+    setSelectedTrackId(null);
+    setIsPlaying(false);
+    setCurrentTimeSec(0);
+  };
 
   const handleRemoveTrack = async (trackId: string) => {
     const target = importedViews.find((v) => v.record.id === trackId);
@@ -1126,31 +1215,32 @@ export function App() {
 
     try {
       if (isElectronApp) {
-        await removeLibraryTrack(trackId);
-      } else {
-        await deleteStoredTrack(trackId);
-        if (target.coverUrl) {
-          URL.revokeObjectURL(target.coverUrl);
-          coverUrlsRef.current = coverUrlsRef.current.filter((u) => u !== target.coverUrl);
+        // The main process asks for confirmation and offers deleting Valor's copy separately.
+        if (selectedTrackId === trackId) audioRef.current?.pause();
+        const result = await removeLibraryTrack(trackId);
+        if (result.cancelled || !result.removed) {
+          if (result.error) setStatusBanner({ tone: 'error', message: result.error });
+          return;
         }
+        stopIfActive(trackId);
+        setImportedViews((prev) => prev.filter((v) => v.record.id !== trackId));
+        setStatusBanner({
+          tone: result.error ? 'error' : 'info',
+          message:
+            result.error ??
+            (result.deletedCopy
+              ? `Removed "${target.record.title}" and moved Valor's copy to the Recycle Bin. Your original file was not touched.`
+              : `Removed "${target.record.title}" from the library. Valor's copy is still in the media folder.`),
+        });
+        return;
       }
+      await deleteStoredTrack(trackId);
+      if (target.coverUrl) {
+        URL.revokeObjectURL(target.coverUrl);
+        coverUrlsRef.current = coverUrlsRef.current.filter((u) => u !== target.coverUrl);
+      }
+      stopIfActive(trackId);
       setImportedViews((prev) => prev.filter((v) => v.record.id !== trackId));
-
-      if (selectedTrackId === trackId) {
-        const audio = audioRef.current;
-        if (audio) {
-          audio.pause();
-          audio.removeAttribute('src');
-          audio.load();
-        }
-        if (!isElectronApp && activeAudioUrlRef.current) {
-          URL.revokeObjectURL(activeAudioUrlRef.current);
-          activeAudioUrlRef.current = null;
-        }
-        setSelectedTrackId(null);
-        setIsPlaying(false);
-        setCurrentTimeSec(0);
-      }
     } catch (err) {
       setStatusBanner({
         tone: 'error',
@@ -1163,76 +1253,88 @@ export function App() {
   };
 
   const handleLocateTrack = async (trackId: string) => {
-    const filePath = await locateLibraryTrack(trackId);
-    if (!filePath) return;
-    void refreshLibrary();
+    try {
+      if (await relinkTrack(trackId)) await refreshLibrary();
+    } catch (err) {
+      setStatusBanner({ tone: 'error', message: err instanceof Error ? err.message : 'Could not re-link the track.' });
+    }
   };
 
   const handlePickWallpaper = async () => {
     if (!isElectronApp) return;
     setWallpaperError(null);
-    const selected = await pickWallpaper();
-    if (!selected) return;
-
     setWallpaperBusy(true);
     try {
-      await saveAppWallpaper(selected.filePath);
-      const stored = await getAppWallpaper();
-      if (!stored || !stored.url) {
-        throw new Error('Wallpaper was not saved.');
+      const res = await chooseDesktopWallpaper();
+      if (!res) return;
+      if (res.error) throw new Error(res.error);
+      if (res.wallpaper) {
+        setCustomWallpaperWithNonce({
+          url: wallpaperUrl(res.wallpaper),
+          kind: res.wallpaper.kind,
+          fileName: res.wallpaper.fileName,
+        });
       }
-      wallpaperUrlRef.current = stored.url;
-      setCustomWallpaperWithNonce({
-        url: stored.url,
-        kind: stored.kind,
-        fileName: stored.fileName ?? '',
-      });
     } catch (err) {
-      setWallpaperError(
-        err instanceof Error
-          ? err.message
-          : `Could not load "${selected.fileName}" as a wallpaper.`,
-      );
+      setWallpaperError(err instanceof Error ? err.message : 'Could not use that file as a wallpaper.');
     } finally {
       setWallpaperBusy(false);
     }
   };
 
   const handleExportBrowserLibrary = async () => {
-    const blob = await exportBrowserLibrary();
-    if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `valor-library-export-${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    document.body.removeChild(anchor);
-    URL.revokeObjectURL(url);
+    setExportStatus('Choose a folder to save the export in…');
+    try {
+      const res = await exportBrowserLibrary((done, total) =>
+        setExportStatus(`Exporting ${done} of ${total} tracks…`),
+      );
+      setExportStatus(
+        res
+          ? `Export complete: ${res.tracks} track(s) saved in the folder "${res.folderName}". Open the Valor desktop app and choose Settings → Import Browser Export. Your browser library is unchanged.`
+          : null,
+      );
+    } catch (err) {
+      setExportStatus(
+        `Export failed: ${err instanceof Error ? err.message : 'unknown error'}. Your browser library is unchanged; you can try again.`,
+      );
+    }
   };
 
   const handleImportBrowserLibrary = async () => {
-    const jsonPaths = await pickFile('.json');
-    if (jsonPaths.length === 0) return;
-    const folderPath = await pickFolder();
-    if (!folderPath) return;
-
     const requestId = nextRequestId('mig');
     setMigrationRequestId(requestId);
-    setMigrationProgress({ current: 0, total: 0, fileName: '' });
     setMigrationResult(null);
     try {
-      const result = await importBrowserLibrary(
-        jsonPaths[0],
-        folderPath,
-        (p) => setMigrationProgress({ current: p.current, total: p.total, fileName: p.fileName }),
-        requestId,
+      const result = await migrateBrowserExport(requestId, (p) =>
+        setMigrationProgress({ current: p.current, total: p.total, fileName: p.fileName }),
       );
-      setMigrationResult(result);
+      if (result) {
+        setMigrationResult(result);
+        await refreshLibrary();
+        if (result.preferences) {
+          const prefs = await getAppPreferences();
+          setThemeId((prefs.themeId ?? 'koi-amber') as ThemeId);
+          setContrastMode((prefs.contrastMode ?? 'standard') as ContrastMode);
+          setStillOverride(prefs.stillOverride ?? null);
+        }
+        if (result.wallpaper) {
+          const wp = await getDesktopWallpaper();
+          if (wp && !wp.missing) {
+            setCustomWallpaperWithNonce({ url: wallpaperUrl(wp), kind: wp.kind, fileName: wp.fileName });
+          }
+        }
+      }
+    } catch (err) {
+      setStatusBanner({ tone: 'error', message: err instanceof Error ? `Migration failed: ${err.message}` : 'Migration failed.' });
     } finally {
       setMigrationProgress(null);
-      if (migrationRequestId === requestId) setMigrationRequestId(null);
+      setMigrationRequestId(null);
     }
+  };
+
+  const handleChooseLibraryFolder = async () => {
+    const info = await chooseLibraryFolder();
+    if (info) setAppInfo(info);
   };
 
   const handleSelectWallpaperFile = async (file: File) => {
@@ -1359,8 +1461,15 @@ export function App() {
           isUnavailable ? ' is-unavailable' : ''
         }`}
       >
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              handleSelectTrack(track);
+            }
+          }}
           className={`track-card ${isCurrent ? 'is-active' : ''}${
             isUnavailable ? ' is-unavailable' : ''
           }`}
@@ -1424,7 +1533,7 @@ export function App() {
               </button>
             )}
           </div>
-        </button>
+        </div>
       </div>
     );
   };
@@ -1475,6 +1584,7 @@ export function App() {
         stillBackground={stillBackground}
         themeId={themeId}
         customWallpaper={customWallpaper}
+        wallpaperNonce={wallpaperNonce}
         onWallpaperError={handleWallpaperRuntimeError}
       />
 
@@ -1692,9 +1802,7 @@ export function App() {
               disabled={Boolean(importProgress)}
               onClick={() => {
                 if (isElectronApp) {
-                  void pickAudioFiles().then((paths) =>
-                    void handleImportPaths(paths, false),
-                  );
+                  void handleDesktopImport(false);
                 } else {
                   fileInputRef.current?.click();
                 }
@@ -1708,11 +1816,7 @@ export function App() {
               disabled={Boolean(importProgress)}
               onClick={() => {
                 if (isElectronApp) {
-                  void pickFolder().then((folderPath) => {
-                    if (folderPath) {
-                      void handleImportPaths([folderPath], true);
-                    }
-                  });
+                  void handleDesktopImport(true);
                 } else {
                   folderInputRef.current?.click();
                 }
@@ -1728,18 +1832,22 @@ export function App() {
           <div className="import-progress-banner" role="status" aria-live="polite">
             <div className="import-progress-top">
               <span>
-                Importing {importProgress.current} of {importProgress.total}:{' '}
+                {importProgress.total > 0
+                  ? `Importing ${importProgress.current} of ${importProgress.total}: `
+                  : ''}
                 <strong>{importProgress.fileName}</strong>
               </span>
               <span>
-                {Math.round((importProgress.current / importProgress.total) * 100)}%
+                {importProgress.total > 0
+                  ? `${Math.round((importProgress.current / importProgress.total) * 100)}%`
+                  : ''}
               </span>
             </div>
             <div className="import-progress-bar">
               <div
                 className="import-progress-fill"
                 style={{
-                  width: `${Math.round((importProgress.current / importProgress.total) * 100)}%`,
+                  width: `${importProgress.total > 0 ? Math.round((importProgress.current / importProgress.total) * 100) : 0}%`,
                 }}
               />
             </div>
@@ -1747,11 +1855,7 @@ export function App() {
               <button
                 type="button"
                 className="import-cancel-btn"
-                onClick={() => {
-                  serviceCancelImport(importRequestId);
-                  setImportProgress(null);
-                  setImportRequestId(null);
-                }}
+                onClick={() => serviceCancelImport(importRequestId)}
                 aria-label="Cancel import"
               >
                 Cancel
@@ -1790,8 +1894,10 @@ export function App() {
         {!libraryLoading && isUsingDemoFallback && (
           <div className="demo-fallback-strip">
             <span>
-              <strong>Demo Library:</strong> Your local library is empty, so sample tracks are
-              shown as a fallback. Import MP3 or local audio files to listen.
+              <strong>Your library is empty.</strong> The tracks below are labelled DEMO and
+              have no audio. Use <strong>Import Music</strong> or <strong>Import Folder</strong>{' '}
+              to add MP3, FLAC, M4A, WAV or OGG files
+              {isElectronApp ? ' (Valor copies them into its media folder)' : ''}.
             </span>
           </div>
         )}
@@ -1840,6 +1946,7 @@ export function App() {
               {/* HOME VIEW */}
               {activeNav === 'home' && (
                 <div className="home-view-stack">
+                  {isElectronApp && <ListeningDashboard stats={listeningStats} />}
                   <div className="home-subgrid">
                     {filteredAlbums.map((album) => (
                       <button
@@ -2034,6 +2141,8 @@ export function App() {
         stillBackground={stillBackground}
         onTogglePlay={handleTogglePlay}
         onSeek={handleSeek}
+        volume={volume}
+        onVolumeChange={setVolume}
         onPrev={() => handleStepTrack(-1)}
         onNext={() => handleStepTrack(1)}
         onJumpToSongs={() => handleSwitchNav('songs')}
@@ -2062,21 +2171,28 @@ export function App() {
         wallpaperError={wallpaperError}
         migrationProgress={migrationProgress}
         migrationResult={migrationResult}
+        appInfo={appInfo}
+        exportStatus={exportStatus}
+        canExport={canExportBrowserLibrary()}
+        onChooseLibraryFolder={() => void handleChooseLibraryFolder()}
+        onOpenLibraryFolder={() => void openLibraryFolder()}
         onClose={() => setSettingsOpen(false)}
         onSelectTheme={setThemeId}
         onToggleStillBackground={(still) => setStillOverride(still)}
         onSelectContrast={setContrastMode}
-        onUpdatePreferences={(patch) => void saveAppPreferences(patch)}
+        onUpdatePreferences={(patch) => {
+          if (patch.wallpaperDimming !== undefined) setWallpaperDimming(patch.wallpaperDimming);
+          if (patch.panelOpacity !== undefined) setPanelOpacity(patch.panelOpacity);
+          if (patch.density !== undefined) setDensity(patch.density);
+          if (patch.accentColor !== undefined) setAccentColor(patch.accentColor ?? null);
+        }}
         onSelectWallpaperFile={(file) => void handleSelectWallpaperFile(file)}
         onPickWallpaper={() => void handlePickWallpaper()}
         onRestoreDefaultWallpaper={() => void handleRestoreDefaultWallpaper()}
         onExportBrowserLibrary={handleExportBrowserLibrary}
         onImportBrowserLibrary={handleImportBrowserLibrary}
         onCancelMigration={() => {
-          if (migrationRequestId) {
-            void serviceCancelImport(migrationRequestId);
-            setMigrationProgress(null);
-          }
+          if (migrationRequestId) serviceCancelImport(migrationRequestId);
         }}
         onDismissMigrationResult={() => setMigrationResult(null)}
       />

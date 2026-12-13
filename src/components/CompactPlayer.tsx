@@ -33,6 +33,8 @@ interface CompactPlayerProps {
   stillBackground: boolean;
   onTogglePlay: () => void;
   onSeek: (timeSec: number) => void;
+  volume: number;
+  onVolumeChange: (volume: number) => void;
   onPrev: () => void;
   onNext: () => void;
   onJumpToSongs: () => void;
@@ -46,6 +48,8 @@ export function CompactPlayer({
   stillBackground,
   onTogglePlay,
   onSeek,
+  volume,
+  onVolumeChange,
   onPrev,
   onNext,
   onJumpToSongs,
@@ -262,6 +266,21 @@ export function CompactPlayer({
                 <QueueIcon size={14} />
               </button>
             </div>
+
+            <label className="compact-player-volume">
+              <span>{volume === 0 ? 'Muted' : 'Vol'}</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={Math.round(volume * 100)}
+                onChange={(e) => onVolumeChange(Number(e.target.value) / 100)}
+                aria-label="Volume"
+                aria-valuetext={`${Math.round(volume * 100)}%`}
+              />
+              <span aria-hidden="true">{Math.round(volume * 100)}%</span>
+            </label>
           </>
         )}
       </div>

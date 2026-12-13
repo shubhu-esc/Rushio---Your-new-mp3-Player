@@ -1,0 +1,111 @@
+// Self-checks for the main-process storage and media helpers (run: npm test).
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const db = require('../dist/lib/db.js');
+const media = require('../dist/lib/media.js');
+
+test('week starts Monday, local dates', () => {
+  assert.strictEqual(db.dateKey(db.startOfWeek(new Date(2026, 11, 13))), '2026-12-07'); // Sunday -> Monday
+  assert.strictEqual(db.dateKey(db.startOfWeek(new Date(2026, 11, 7))), '2026-12-07'); // Monday
+});
+
+test('stats count only played seconds by local day/week/month', () => {
+  const now = new Date(2026, 11, 13, 12);
+  const seg = (d, sec, id = 'a') => ({ track_id: id, track_title: id, track_artist: '', track_album: '', started_at: d.toISOString(), duration_sec: sec });
+  const s = db.computeStats([
+    seg(new Date(2026, 11, 13, 9), 100),
+    seg(new Date(2026, 11, 8, 9), 50, 'b'),
+    seg(new Date(2026, 11, 1, 9), 25, 'b'),
+    seg(new Date(2026, 10, 30, 9), 10),
+    seg(new Date(2026, 11, 13, 9), 0),
+  ], now);
+  assert.deepStrictEqual([s.todaySec, s.weekSec, s.monthSec, s.totalSec], [100, 150, 175, 185]);
+  assert.strictEqual(s.topTracks[0].trackId, 'a');
+  assert.strictEqual(s.days.length, 7);
+  assert.strictEqual(s.days[6].seconds, 100);
+});
+
+test('audio sniffing and safe names', () => {
+  assert.ok(media.looksLikeAudio(Buffer.from('ID3\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00', 'latin1'), 'mp3'));
+  assert.ok(media.looksLikeAudio(Buffer.from([0xff, 0xfb, 0x90, 0x64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), 'mp3'));
+  assert.ok(!media.looksLikeAudio(Buffer.from('<html>hello world!', 'latin1'), 'mp3'));
+  assert.strictEqual(media.safeName('a:b?.mp3'), 'a_b_.mp3');
+  assert.strictEqual(media.safeName('CON'), '_CON');
+  assert.ok(media.isInside('C:\\M\\Valor', 'C:\\M\\Valor\\Music\\x.mp3'));
+  assert.ok(!media.isInside('C:\\M\\Valor', 'C:\\M\\Valor2\\x.mp3'));
+});
+
+test('database: migrate, import copy, hash duplicate, prefs, reopen', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'valor-test-'));
+  const dataDir = path.join(tmp, 'data');
+  await db.initDb(dataDir);
+  const src = path.join(tmp, 'song.mp3');
+  fs.writeFileSync(src, Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x64]), Buffer.alloc(4000, 1)]));
+  const before = fs.readFileSync(src);
+  const r1 = await media.ingestAudio(src, path.join(tmp, 'lib'), path.join(dataDir, 'covers'));
+  assert.strictEqual(r1.status, 'imported');
+  const r2 = await media.ingestAudio(src, path.join(tmp, 'lib'), path.join(dataDir, 'covers'));
+  assert.strictEqual(r2.status, 'duplicate');
+  fs.writeFileSync(path.join(tmp, 'bad.mp3'), 'not audio at all, really not');
+  assert.strictEqual((await media.ingestAudio(path.join(tmp, 'bad.mp3'), path.join(tmp, 'lib'), dataDir)).status, 'failed');
+  assert.deepStrictEqual(fs.readFileSync(src), before, 'original untouched');
+  const tracks = db.getTracks();
+  assert.strictEqual(tracks.length, 1);
+  assert.strictEqual(tracks[0].title, 'song');
+  assert.strictEqual(tracks[0].artist, 'Unknown Artist');
+  assert.ok(tracks[0].isManaged && tracks[0].filePath.startsWith(path.join(tmp, 'lib')));
+  assert.strictEqual(db.setPreferences({ volume: 5, themeId: 'evil', density: 'compact' }).volume, 1);
+  assert.strictEqual(db.getPreferences().themeId, 'koi-amber');
+  await db.initDb(dataDir); // reopen: data persisted, migrations idempotent
+  assert.strictEqual(db.getTracks().length, 1);
+  assert.strictEqual(db.getPreferences().density, 'compact');
+});
+
+test('migration: copies export, restores prefs/wallpaper, rerun is idempotent, cancel is not complete', async () => {
+  const migration = require('../dist/lib/migration.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'valor-mig-'));
+  await db.initDb(path.join(tmp, 'data'));
+  const exp = path.join(tmp, 'export');
+  fs.mkdirSync(path.join(exp, 'audio'), { recursive: true });
+  fs.mkdirSync(path.join(exp, 'covers'));
+  fs.mkdirSync(path.join(exp, 'wallpaper'));
+  fs.writeFileSync(path.join(exp, 'audio', '1.mp3'), Buffer.concat([Buffer.from('ID3'), Buffer.alloc(3000, 7)]));
+  fs.writeFileSync(path.join(exp, 'covers', '1.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xe0]));
+  fs.writeFileSync(path.join(exp, 'wallpaper', 'wallpaper.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  fs.writeFileSync(path.join(tmp, 'secret.mp3'), Buffer.concat([Buffer.from('ID3'), Buffer.alloc(100, 1)]));
+  const manifest = {
+    format: 'valor-browser-export', version: 2,
+    tracks: [
+      { fileName: 'Song.mp3', title: 'Browser Song', artist: 'A', album: 'B', durationSec: 12, audioFile: 'audio/1.mp3', coverFile: 'covers/1.jpg', coverMimeType: 'image/jpeg' },
+      { fileName: 'escape.mp3', audioFile: '../secret.mp3' },
+    ],
+    wallpaper: { file: 'wallpaper/wallpaper.png', fileName: 'pond.png' },
+    preferences: { themeId: 'crimson-slate', stillOverride: true },
+  };
+  fs.writeFileSync(path.join(exp, 'valor-export.json'), JSON.stringify(manifest));
+  const opts = {
+    exportDir: exp, manifest: await migration.readExportManifest(exp),
+    musicDir: path.join(tmp, 'lib', 'Music'), wallpaperDir: path.join(tmp, 'lib', 'Wallpapers'),
+    coverCacheDir: path.join(tmp, 'data', 'covers'), isCancelled: () => false, onProgress: () => {},
+  };
+  const r1 = await migration.runMigration(opts);
+  assert.strictEqual(r1.imported, 1);
+  assert.strictEqual(r1.failed, 1, 'path outside the export is refused');
+  assert.strictEqual(r1.complete, false);
+  assert.ok(r1.wallpaper && r1.preferences);
+  const t = db.getTracks()[0];
+  assert.deepStrictEqual([t.title, t.artist, t.album, t.hasCover], ['Browser Song', 'A', 'B', true]);
+  assert.ok(t.filePath.includes(path.join('Music', 'From Browser')));
+  assert.strictEqual(db.getPreferences().themeId, 'crimson-slate');
+  assert.ok(db.getWallpaperRow().filePath.startsWith(path.join(tmp, 'lib', 'Wallpapers')));
+
+  opts.manifest.tracks.pop();
+  const r2 = await migration.runMigration(opts);
+  assert.deepStrictEqual([r2.imported, r2.duplicates, r2.complete], [0, 1, true]);
+  const r3 = await migration.runMigration({ ...opts, isCancelled: () => true });
+  assert.deepStrictEqual([r3.cancelled, r3.complete], [true, false]);
+  assert.ok(fs.existsSync(path.join(exp, 'audio', '1.mp3')), 'export left intact');
+});

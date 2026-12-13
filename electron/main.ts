@@ -1,846 +1,449 @@
-import { app, BrowserWindow, ipcMain, dialog } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent, type IpcMainEvent } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import type {
-  TrackRow,
-  ImportedTrackInput,
-  Preferences,
-  WallpaperRow,
+import { pathToFileURL } from 'node:url';
+import {
+  clearWallpaperRow, deleteTrack, getDbPath, getListeningStats, getPreferences, getSetting,
+  getTrackPaths, getTracks, getWallpaperRow, initDb, recordSegment, replaceTrackFile,
+  sanitizePreferences, setPreferences, setSetting, updateTrackDuration,
 } from './lib/db';
 import {
-  initDb,
-  getTracks,
-  importTracks,
-  removeTrack,
-  updateTrackPath,
-  updateTrackDuration,
-  refreshAvailability,
-  getWallpaper,
-  setWallpaper,
-  clearWallpaper,
-  getPreferences,
-  setPreferences,
-  recordSegment,
-  getListeningStats,
-} from './lib/db';
-import { parseAudioFile, readFilePart } from './lib/metadataParser';
-import {
-  registerValorProtocol,
-  allowPath,
-  removeAllowedPath,
-  setWallpaperPath,
-} from './lib/protocol';
+  AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS, copyIntoFolder, ext, hashFile, ingestAudio, isInside,
+  looksLikeAudio, safeName, walk,
+} from './lib/media';
+import { countOutcome, installWallpaper, readExportManifest, runMigration, type ExportManifest } from './lib/migration';
+import { parseAudioFile } from './lib/metadataParser';
+import { handleValorProtocol, registerValorScheme } from './lib/protocol';
+import type { AppInfo, ImportResult, ListeningSegment, WallpaperInfo } from './lib/valor-api-types';
 
-/* ---------------------------------------------------------------- constants */
+/* ------------------------------------------------------------ locations */
 
-const AUDIO_EXTS = new Set([
-  '.mp3',
-  '.wav',
-  '.ogg',
-  '.oga',
-  '.flac',
-  '.m4a',
-  '.aac',
-  '.opus',
-  '.weba',
-  '.webm',
-]);
-const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.bmp']);
-const VIDEO_EXTS = new Set(['.mp4', '.webm', '.ogv', '.ogg', '.mov', '.m4v']);
+app.setName('Valor');
+// Stable, writable per-user location, independent of where the portable .exe lives
+// or where it is extracted to: %APPDATA%\Valor. VALOR_USER_DATA overrides it (testing only).
+app.setPath('userData', process.env.VALOR_USER_DATA || path.join(app.getPath('appData'), 'Valor'));
+const dataDir = path.join(app.getPath('userData'), 'data'); // valor.db
+const coverCacheDir = path.join(dataDir, 'covers'); // regenerable artwork cache
+const defaultLibraryFolder = () => path.join(app.getPath('music'), 'Valor');
+const libraryFolder = () => getSetting('libraryFolder') ?? defaultLibraryFolder();
+const musicDir = () => path.join(libraryFolder(), 'Music');
+const wallpaperDir = () => path.join(libraryFolder(), 'Wallpapers');
 
-function getCoverCacheDir(userDataDir: string): string {
-  return path.join(userDataDir, 'valor', 'cache', 'covers');
-}
+const DEV_URL = process.env.VALOR_DEV_URL;
+const INDEX_HTML = path.join(__dirname, '..', '..', 'dist', 'index.html');
 
-function getExt(filePath: string): string {
-  return path.extname(filePath).toLowerCase();
-}
-
-function isAudioFile(filePath: string): boolean {
-  return AUDIO_EXTS.has(getExt(filePath));
-}
-
-function detectWallpaperKind(filePath: string): 'image' | 'video' | null {
-  if (IMAGE_EXTS.has(getExt(filePath))) return 'image';
-  if (VIDEO_EXTS.has(getExt(filePath))) return 'video';
-  return null;
-}
-
-function mimeForWallpaper(filePath: string): string {
-  const ext = getExt(filePath);
-  if (ext === '.jpeg') return 'image/jpeg';
-  return `image/${ext.slice(1)}`;
-}
-
-/* ---------------------------------------------------------------- window */
+/* --------------------------------------------------------------- window */
 
 let mainWindow: BrowserWindow | null = null;
 
+if (!app.requestSingleInstanceLock()) {
+  // A second copy would write the same database file; focus the first instead.
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+}
+
+registerValorScheme();
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 800,
-    minWidth: 900,
-    minHeight: 700,
+    width: 1280,
+    height: 820,
+    minWidth: 720,
+    minHeight: 560,
     title: 'Valor',
+    backgroundColor: '#0d110b',
     show: false,
+    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webSecurity: true,
     },
   });
-
-  mainWindow.once('ready-to-show', () => {
-    mainWindow?.show();
-  });
-
+  mainWindow.removeMenu();
+  mainWindow.once('ready-to-show', () => mainWindow?.show());
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
-
-  if (!app.isPackaged) {
-    // Development: renderer is served by the Vite dev server.
-    void mainWindow.loadURL('http://localhost:5173');
-    void mainWindow.webContents.openDevTools();
-  } else {
-    void mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
-  }
+  if (DEV_URL) void mainWindow.loadURL(DEV_URL);
+  else void mainWindow.loadFile(INDEX_HTML);
 }
 
-app.whenReady().then(() => {
-  registerValorProtocol();
-  createWindow();
-});
-
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
-});
-
-app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
-    createWindow();
-  }
-});
-
-/* ---------------------------------------------------------------- database */
-
-let dbReady: Promise<void> | null = null;
-
-app.whenReady().then(() => {
-  dbReady = initDb(app.getPath('userData'));
-});
-
-async function ensureDb(): Promise<void> {
-  if (!dbReady) {
-    throw new Error('Valor database is not ready.');
-  }
-  await dbReady;
-}
-
-/* ---------------------------------------------------------------- IPC */
-
-type ChannelHandler<Args, Result> = (args: Args) => Promise<Result>;
-
-function handle<Args, Result>(channel: string, handler: ChannelHandler<Args, Result>): void {
-  ipcMain.handle(channel, async (_event, args: Args) => handler(args));
-}
-
-interface PickAudioFilesResult { filePaths: string[] }
-interface PickFolderResult { folderPath: string | null }
-interface PickWallpaperResult {
-  filePath: string | null;
-  kind: 'image' | 'video' | null;
-  fileName: string | null;
-}
-interface GetTracksResult { tracks: TrackRow[] }
-interface ImportResult {
-  imported: number;
-  duplicates: number;
-  nonAudio: number;
-  failed: number;
-  errors: string[];
-}
-interface ImportFilesArgs { paths: string[]; requestId: string }
-interface ImportFolderArgs { folderPath: string; requestId: string }
-interface RemoveTrackArgs { id: string }
-interface RemoveTrackResult { removed: boolean }
-interface LocateTrackArgs { id: string }
-interface LocateTrackResult { filePath: string | null }
-interface UpdateDurationArgs { id: string; durationSec: number }
-interface UpdateDurationResult { ok: boolean }
-interface GetPreferencesResult { preferences: Preferences }
-interface SavePreferencesArgs { patch: Partial<Preferences> }
-interface SavePreferencesResult { preferences: Preferences }
-interface GetWallpaperResult { wallpaper: WallpaperRow | null }
-interface SaveWallpaperArgs { filePath: string }
-interface SaveWallpaperResult { ok: boolean; wallpaper: import('./lib/db').WallpaperRow | null }
-interface ClearWallpaperResult { ok: boolean }
-interface RecordSegmentArgs {
-  trackId: string;
-  trackTitle: string;
-  trackArtist: string;
-  trackAlbum: string;
-  startedAt: string;
-  endedAt: string;
-  durationSec: number;
-}
-interface RecordSegmentResult { ok: boolean }
-interface GetListeningStatsResult { stats: import('./lib/db').ListeningStats }
-interface ImportBrowserExportArgs { jsonPath: string; destinationFolder: string; requestId: string }
-interface ImportBrowserExportResult {
-  imported: number;
-  duplicates: number;
-  failed: number;
-  errors: string[];
-  wallpaper: boolean;
-  preferences: boolean;
-}
-
-// Cancellation flags keyed by request id.
-const cancelRequests = new Set<string>();
-
-function cancelRequest(requestId: string): void {
-  cancelRequests.add(requestId);
-}
-
-function isCanceled(requestId: string): boolean {
-  return cancelRequests.has(requestId);
-}
-
-function clearCancel(requestId: string): void {
-  cancelRequests.delete(requestId);
-}
-
-function sendProgress(channel: string, payload: unknown): void {
-  if (mainWindow) {
-    void mainWindow.webContents.send(channel, payload);
-  }
-}
-
-async function probeWallpaperReadable(filePath: string): Promise<void> {
-  await fs.promises.access(filePath, fs.constants.R_OK);
-  const head = readFilePart(filePath, 0, 65536);
-  if (head.length === 0) {
-    throw new Error('File is empty.');
-  }
-}
-
-// --- dialogs ---
-
-handle<{}, PickAudioFilesResult>('dialog:pickAudioFiles', async () => {
-  await ensureDb();
-  const result = await dialog.showOpenDialog(mainWindow!, {
-    title: 'Import music files',
-    properties: ['openFile', 'multiSelections'],
-    filters: [
-      { name: 'Audio files', extensions: ['mp3', 'wav', 'ogg', 'oga', 'flac', 'm4a', 'aac', 'opus', 'webm'] },
-      { name: 'All files', extensions: ['*'] },
-    ],
+app.on('web-contents-created', (_e, contents) => {
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('will-navigate', (event, url) => {
+    if (url !== contents.getURL()) event.preventDefault();
   });
-  return { filePaths: result.filePaths };
 });
 
-handle<{ accept: string }, { filePaths: string[] }>(
-  'dialog:pickFile',
-  async ({ accept }) => {
-    await ensureDb();
-    const extensions = accept
-      .split(',')
-      .map((s) => s.trim().replace(/^\./, '').toLowerCase())
-      .filter((s) => s.length > 0);
-    const result = await dialog.showOpenDialog(mainWindow!, {
-      title: 'Select file',
-      properties: ['openFile'],
-      filters:
-        extensions.length > 0
-          ? [{ name: 'Files', extensions }]
-          : [{ name: 'All files', extensions: ['*'] }],
-    });
-    return { filePaths: result.filePaths };
-  },
-);
-
-handle<{}, PickFolderResult>('dialog:pickFolder', async () => {
-  await ensureDb();
-  const result = await dialog.showOpenDialog(mainWindow!, {
-    title: 'Import music folder',
-    properties: ['openDirectory'],
-  });
-  return { folderPath: result.filePaths[0] ?? null };
-});
-
-handle<{}, PickWallpaperResult>('dialog:pickWallpaper', async () => {
-  await ensureDb();
-  const result = await dialog.showOpenDialog(mainWindow!, {
-    title: 'Choose wallpaper',
-    properties: ['openFile'],
-    filters: [
-      { name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'bmp'] },
-      { name: 'Video', extensions: ['mp4', 'webm', 'ogv', 'ogg', 'mov', 'm4v'] },
-      { name: 'All files', extensions: ['*'] },
-    ],
-  });
-  const filePath = result.filePaths[0];
-  if (!filePath) return { filePath: null, kind: null, fileName: null };
-  const kind = detectWallpaperKind(filePath);
-  if (!kind) return { filePath: null, kind: null, fileName: null };
-  return { filePath, kind, fileName: path.basename(filePath) };
-});
-
-// --- library ---
-
-handle<{}, GetTracksResult>('library:getTracks', async () => {
-  await ensureDb();
-  refreshAvailability();
-  const tracks = getTracks();
-  for (const track of tracks) {
-    if (track.isAvailable && track.filePath) {
-      allowPath(track.filePath);
-    }
-    if (track.coverPath) {
-      allowPath(track.coverPath);
-    }
-  }
-  const wallpaper = getWallpaper();
-  if (wallpaper?.filePath) {
-    allowPath(wallpaper.filePath);
-    setWallpaperPath(wallpaper.filePath, wallpaper.kind);
-  } else {
-    setWallpaperPath(null);
-  }
-  return { tracks };
-});
-
-async function importFileRecord(
-  filePath: string,
-  existingFingerprints: Set<string>,
-  stats: ImportResult,
-  coverCacheDir: string,
-): Promise<ImportedTrackInput | null> {
-  let stat: fs.Stats;
+app.whenReady().then(async () => {
   try {
-    stat = await fs.promises.stat(filePath);
-  } catch {
-    stats.failed += 1;
-    stats.errors.push(`${path.basename(filePath)} — could not be read`);
-    return null;
-  }
-  if (!stat.isFile()) {
-    stats.failed += 1;
-    stats.errors.push(`${path.basename(filePath)} — not a file`);
-    return null;
-  }
-
-  const fingerprint = `${path.normalize(filePath).toLowerCase()}::${stat.size}::${stat.mtimeMs}`;
-  if (existingFingerprints.has(fingerprint)) {
-    stats.duplicates += 1;
-    return null;
-  }
-  existingFingerprints.add(fingerprint);
-
-  let metadata;
-  try {
-    metadata = await parseAudioFile(filePath, path.basename(filePath), stat.size);
+    await initDb(dataDir);
   } catch (err) {
-    stats.failed += 1;
-    stats.errors.push(
-      `${path.basename(filePath)} — ${err instanceof Error ? err.message : 'unreadable audio file'}`,
-    );
-    return null;
+    dialog.showErrorBox('Valor could not open its database', `${(err as Error).message}\n\nDatabase: ${path.join(dataDir, 'valor.db')}`);
+    app.quit();
+    return;
   }
+  handleValorProtocol();
+  createWindow();
+  void regenerateMissingCovers();
+});
 
-  let coverPath: string | undefined;
-  let coverMimeType: string | undefined;
-  if (metadata.coverBlob) {
-    const mime = metadata.coverMimeType ?? 'image/jpeg';
-    const ext = mime === 'image/png' ? '.png' : mime === 'image/webp' ? '.webp' : '.jpg';
-    coverPath = path.join(coverCacheDir, `${crypto.randomUUID()}${ext}`);
-    coverMimeType = mime;
-    try {
-      await fs.promises.mkdir(coverCacheDir, { recursive: true });
-      await fs.promises.writeFile(coverPath, metadata.coverBlob);
-    } catch {
-      coverPath = undefined;
-    }
-  }
+app.on('window-all-closed', () => app.quit());
 
+/* ------------------------------------------------------------------ IPC */
+
+const appUrl = () => (DEV_URL ? new URL(DEV_URL).origin : pathToFileURL(INDEX_HTML).href);
+
+function trusted(event: IpcMainInvokeEvent | IpcMainEvent): boolean {
+  const url = event.senderFrame?.url ?? '';
+  return DEV_URL ? url.startsWith(appUrl()) : url === appUrl() || url.startsWith(`${appUrl()}#`) || url.startsWith(`${appUrl()}?`);
+}
+
+function handle(channel: string, fn: (...args: unknown[]) => unknown): void {
+  ipcMain.handle(channel, async (event, ...args) => {
+    if (!trusted(event)) throw new Error('Untrusted sender');
+    return fn(...args);
+  });
+}
+
+const str = (v: unknown): string => {
+  if (typeof v !== 'string' || v.length === 0 || v.length > 200) throw new Error('Invalid argument');
+  return v;
+};
+
+const cancelled = new Set<string>();
+ipcMain.on('valor:cancel', (event, requestId: unknown) => {
+  if (trusted(event) && typeof requestId === 'string') cancelled.add(requestId);
+});
+
+function progress(requestId: string, current: number, total: number, fileName: string): void {
+  mainWindow?.webContents.send('valor:progress', { requestId, current, total, fileName });
+}
+
+function appInfo(): AppInfo {
   return {
-    filePath,
-    fileName: path.basename(filePath),
-    title: metadata.title,
-    artist: metadata.artist,
-    album: metadata.album,
-    durationSec: metadata.durationSec,
-    mimeType: metadata.mimeType,
-    fileSize: stat.size,
-    lastModified: stat.mtimeMs,
-    coverPath,
-    coverMimeType,
+    version: app.getVersion(),
+    libraryFolder: libraryFolder(),
+    defaultLibraryFolder: defaultLibraryFolder(),
+    dataFolder: dataDir,
+    databasePath: getDbPath(),
+    coverCacheFolder: coverCacheDir,
   };
 }
 
-handle<ImportFilesArgs, ImportResult>('library:importFiles', async ({ paths, requestId }) => {
-  await ensureDb();
-  clearCancel(requestId);
-  const stats: ImportResult = { imported: 0, duplicates: 0, nonAudio: 0, failed: 0, errors: [] };
-  const coverCacheDir = getCoverCacheDir(app.getPath('userData'));
+async function ensureWritable(dir: string): Promise<void> {
+  await fs.promises.mkdir(dir, { recursive: true });
+  const probe = path.join(dir, `.valor-write-test-${process.pid}`);
+  await fs.promises.writeFile(probe, 'ok');
+  await fs.promises.unlink(probe);
+}
 
-  const existingFingerprints = new Set<string>();
-  for (const track of getTracks()) {
-    existingFingerprints.add(track.fingerprint);
-  }
+handle('app:getInfo', () => appInfo());
 
-  let index = 0;
-  for (const filePath of paths) {
-    index += 1;
-    if (isCanceled(requestId)) break;
-
-    sendProgress('import:progress', {
-      current: index,
-      total: paths.length,
-      fileName: path.basename(filePath),
-    });
-
-    if (!isAudioFile(filePath)) {
-      stats.nonAudio += 1;
-      continue;
-    }
-
-    const record = await importFileRecord(filePath, existingFingerprints, stats, coverCacheDir);
-    if (!record) continue;
-
-    try {
-      const created = importTracks([record]);
-      if (created.length > 0) {
-        stats.imported += 1;
-        allowPath(created[0].filePath);
-        if (created[0].coverPath) {
-          allowPath(created[0].coverPath);
-        }
-      }
-    } catch (err) {
-      stats.failed += 1;
-      stats.errors.push(
-        `${path.basename(filePath)} — ${err instanceof Error ? err.message : 'failed to save track'}`,
-      );
-    }
-  }
-
-  clearCancel(requestId);
-  sendProgress('import:progress', { current: paths.length, total: paths.length, fileName: '' });
-  return stats;
-});
-
-ipcMain.on('library:importCancel', (_event, requestId: string) => {
-  cancelRequest(requestId);
-});
-
-handle<ImportFolderArgs, ImportResult>('library:importFolder', async ({ folderPath, requestId }) => {
-  await ensureDb();
-  clearCancel(requestId);
-  const stats: ImportResult = { imported: 0, duplicates: 0, nonAudio: 0, failed: 0, errors: [] };
-
-  const files: string[] = [];
-  async function walkDir(dir: string): Promise<void> {
-    let entries: fs.Dirent[];
-    try {
-      entries = await fs.promises.readdir(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        await walkDir(full);
-      } else if (entry.isFile() && isAudioFile(full)) {
-        files.push(full);
-      }
-    }
-  }
-  await walkDir(folderPath);
-
-  const coverCacheDir = getCoverCacheDir(app.getPath('userData'));
-  const existingFingerprints = new Set<string>();
-  for (const track of getTracks()) {
-    existingFingerprints.add(track.fingerprint);
-  }
-
-  let index = 0;
-  for (const filePath of files) {
-    index += 1;
-    if (isCanceled(requestId)) break;
-
-    sendProgress('import:progress', {
-      current: index,
-      total: files.length,
-      fileName: path.basename(filePath),
-    });
-
-    const record = await importFileRecord(filePath, existingFingerprints, stats, coverCacheDir);
-    if (!record) continue;
-
-    try {
-      const created = importTracks([record]);
-      if (created.length > 0) {
-        stats.imported += 1;
-        allowPath(created[0].filePath);
-        if (created[0].coverPath) {
-          allowPath(created[0].coverPath);
-        }
-      }
-    } catch (err) {
-      stats.failed += 1;
-      stats.errors.push(
-        `${path.basename(filePath)} — ${err instanceof Error ? err.message : 'failed to save track'}`,
-      );
-    }
-  }
-
-  clearCancel(requestId);
-  sendProgress('import:progress', { current: files.length, total: files.length, fileName: '' });
-  return stats;
-});
-
-handle<RemoveTrackArgs, RemoveTrackResult>('library:removeTrack', async ({ id }) => {
-  await ensureDb();
-  const track = getTracks().find((t) => t.id === id);
-  const removed = removeTrack(id);
-  if (removed) {
-    if (track?.coverPath) {
-      try {
-        await fs.promises.unlink(track.coverPath);
-      } catch {
-        // cache file may already be gone
-      }
-    }
-    if (track?.filePath) {
-      removeAllowedPath(track.filePath);
-    }
-  }
-  return { removed };
-});
-
-handle<LocateTrackArgs, LocateTrackResult>('library:locateTrack', async ({ id }) => {
-  await ensureDb();
-  const result = await dialog.showOpenDialog(mainWindow!, {
-    title: 'Locate missing audio file',
-    properties: ['openFile'],
-    filters: [{ name: 'Audio files', extensions: ['mp3', 'wav', 'ogg', 'oga', 'flac', 'm4a', 'aac', 'opus', 'webm'] }],
+handle('app:chooseLibraryFolder', async () => {
+  const res = await dialog.showOpenDialog(mainWindow!, {
+    title: 'Choose the Valor media folder',
+    defaultPath: libraryFolder(),
+    properties: ['openDirectory', 'createDirectory'],
   });
-  const filePath = result.filePaths[0];
-  if (!filePath) return { filePath: null };
-  let stat: fs.Stats;
+  const dir = res.filePaths[0];
+  if (res.canceled || !dir) return null;
   try {
-    stat = await fs.promises.stat(filePath);
-  } catch {
-    return { filePath: null };
+    await ensureWritable(dir);
+  } catch (err) {
+    await dialog.showMessageBox(mainWindow!, { type: 'error', message: 'Valor cannot write to that folder.', detail: (err as Error).message });
+    return null;
   }
-  const ok = updateTrackPath(id, filePath, { size: stat.size, mtime: stat.mtimeMs });
-  if (ok) {
-    allowPath(filePath);
-    return { filePath };
-  }
-  return { filePath: null };
+  setSetting('libraryFolder', dir);
+  return appInfo();
 });
 
-handle<UpdateDurationArgs, UpdateDurationResult>('library:updateDuration', async ({ id, durationSec }) => {
-  await ensureDb();
-  const track = getTracks().find((t) => t.id === id);
-  if (!track) return { ok: false };
-  let stat: fs.Stats;
+handle('app:openLibraryFolder', async () => {
+  await fs.promises.mkdir(libraryFolder(), { recursive: true });
+  await shell.openPath(libraryFolder());
+});
+
+/* --------------------------------------------------------------- library */
+
+handle('library:getTracks', () => getTracks());
+
+async function runImport(requestId: string, files: Array<{ source: string; destDir: string }>): Promise<ImportResult> {
+  const result: ImportResult = { imported: 0, duplicates: 0, unsupported: 0, failed: 0, cancelled: false, errors: [] };
   try {
-    stat = await fs.promises.stat(track.filePath);
-  } catch {
-    return { ok: false };
-  }
-  return { ok: updateTrackDuration(id, durationSec, stat.size, stat.mtimeMs) };
-});
-
-// --- settings ---
-
-handle<{}, GetPreferencesResult>('settings:getPreferences', async () => {
-  await ensureDb();
-  return { preferences: getPreferences() };
-});
-
-handle<SavePreferencesArgs, SavePreferencesResult>('settings:savePreferences', async ({ patch }) => {
-  await ensureDb();
-  const preferences = setPreferences(patch);
-  return { preferences };
-});
-
-// --- wallpaper ---
-
-handle<{}, GetWallpaperResult>('wallpaper:getWallpaper', async () => {
-  await ensureDb();
-  const wallpaper = getWallpaper();
-  if (wallpaper?.filePath) {
-    allowPath(wallpaper.filePath);
-    setWallpaperPath(wallpaper.filePath);
-  } else {
-    setWallpaperPath(null);
-  }
-  return { wallpaper };
-});
-
-handle<SaveWallpaperArgs, SaveWallpaperResult>('wallpaper:saveWallpaper', async ({ filePath }) => {
-  await ensureDb();
-  const kind = detectWallpaperKind(filePath);
-  if (!kind) return { ok: false, wallpaper: null };
-  try {
-    await probeWallpaperReadable(filePath);
-  } catch {
-    return { ok: false, wallpaper: null };
-  }
-  const stat = await fs.promises.stat(filePath);
-  setWallpaper({
-    filePath,
-    fileName: path.basename(filePath),
-    kind,
-    mimeType: kind === 'video' ? 'video/' + getExt(filePath).slice(1) : mimeForWallpaper(filePath),
-    fileSize: stat.size,
-    updatedAt: Date.now(),
-  });
-  allowPath(filePath);
-  setWallpaperPath(filePath, kind);
-  return { ok: true, wallpaper: getWallpaper() };
-});
-
-handle<{}, ClearWallpaperResult>('wallpaper:clearWallpaper', async () => {
-  await ensureDb();
-  clearWallpaper();
-  setWallpaperPath(null);
-  return { ok: true };
-});
-
-// --- listening ---
-
-handle<RecordSegmentArgs, RecordSegmentResult>('listening:recordSegment', async (args) => {
-  await ensureDb();
-  recordSegment(args);
-  return { ok: true };
-});
-
-ipcMain.on('listening:flushSegment', (_event, args: unknown) => {
-  try {
-    recordSegment(args as RecordSegmentArgs);
-    _event.returnValue = true;
-  } catch {
-    _event.returnValue = false;
-  }
-});
-
-handle<{}, GetListeningStatsResult>('listening:getListeningStats', async () => {
-  await ensureDb();
-  return { stats: getListeningStats() };
-});
-
-// --- migration (browser IndexedDB export -> desktop) ---
-
-handle<ImportBrowserExportArgs, ImportBrowserExportResult>(
-  'migration:importBrowserExport',
-  async ({ jsonPath, destinationFolder, requestId }) => {
-    await ensureDb();
-    clearCancel(requestId);
-    const result: ImportBrowserExportResult = {
-      imported: 0,
-      duplicates: 0,
-      failed: 0,
-      errors: [],
-      wallpaper: false,
-      preferences: false,
-    };
-
-    let raw: string;
-    try {
-      raw = await fs.promises.readFile(jsonPath, 'utf8');
-    } catch (err) {
-      result.errors.push(`Could not read export file: ${err instanceof Error ? err.message : String(err)}`);
-      clearCancel(requestId);
-      return result;
-    }
-
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      result.errors.push('Export file is not valid JSON.');
-      clearCancel(requestId);
-      return result;
-    }
-
-    const data = parsed as {
-      exportVersion?: number;
-      tracks?: unknown[];
-      wallpaper?: Record<string, unknown> | null;
-      preferences?: Record<string, unknown> | null;
-    };
-
-    if (!Array.isArray(data.tracks)) {
-      result.errors.push('Export file contains no track list.');
-      clearCancel(requestId);
-      return result;
-    }
-
-    await fs.promises.mkdir(destinationFolder, { recursive: true });
-    const coverCacheDir = getCoverCacheDir(app.getPath('userData'));
-    const existingFingerprints = new Set<string>();
-    for (const track of getTracks()) {
-      existingFingerprints.add(track.fingerprint);
-    }
-
-    let index = 0;
-    for (const item of data.tracks) {
-      index += 1;
-      if (isCanceled(requestId)) break;
-
-      sendProgress('migration:progress', {
-        current: index,
-        total: data.tracks.length,
-        fileName: (item as Record<string, unknown> | null)?.fileName ?? 'track',
-      });
-
-      try {
-        const track = item as Record<string, unknown>;
-        const audioBase64 = track.audioBlob as string | undefined;
-        if (typeof audioBase64 !== 'string') {
-          result.failed += 1;
-          result.errors.push(`${track.fileName ?? 'track'} — missing audio data`);
-          continue;
-        }
-
-        let fileName = typeof track.fileName === 'string' ? track.fileName : 'audio';
-        fileName = fileName.replace(/[^a-z0-9.\-_]/gi, '_') || 'audio';
-        const destPath = uniqueDestination(destinationFolder, fileName);
-
-        const audioBuffer = Buffer.from(audioBase64, 'base64');
-        await fs.promises.writeFile(destPath, audioBuffer);
-
-        let stat: fs.Stats;
-        try {
-          stat = await fs.promises.stat(destPath);
-        } catch {
-          result.failed += 1;
-          result.errors.push(`${fileName} — could not verify written file`);
-          continue;
-        }
-
-        const fingerprint = `${path.normalize(destPath).toLowerCase()}::${stat.size}::${stat.mtimeMs}`;
-        if (existingFingerprints.has(fingerprint)) {
-          result.duplicates += 1;
-          try { await fs.promises.unlink(destPath); } catch { /* ignore */ }
-          continue;
-        }
-        existingFingerprints.add(fingerprint);
-
-        const coverBase64 = track.coverBlob as string | undefined;
-        let coverPath: string | undefined;
-        let coverMimeType: string | undefined;
-        if (coverBase64 && typeof track.coverMimeType === 'string') {
-          const ext = track.coverMimeType === 'image/png' ? '.png' : '.jpg';
-          coverPath = path.join(coverCacheDir, `${crypto.randomUUID()}${ext}`);
-          coverMimeType = track.coverMimeType;
-          try {
-            await fs.promises.mkdir(coverCacheDir, { recursive: true });
-            await fs.promises.writeFile(coverPath, Buffer.from(coverBase64, 'base64'));
-          } catch {
-            coverPath = undefined;
-          }
-        }
-
-        const created = importTracks([{
-          filePath: destPath,
-          fileName,
-          title: typeof track.title === 'string' ? track.title : fileName,
-          artist: typeof track.artist === 'string' ? track.artist : 'Unknown Artist',
-          album: typeof track.album === 'string' ? track.album : 'Unknown Album',
-          durationSec: typeof track.durationSec === 'number' ? track.durationSec : 0,
-          mimeType: typeof track.mimeType === 'string' ? track.mimeType : 'audio/mpeg',
-          fileSize: stat.size,
-          lastModified: stat.mtimeMs,
-          coverPath,
-          coverMimeType,
-        }]);
-
-        if (created.length > 0) {
-          result.imported += 1;
-          allowPath(created[0].filePath);
-          if (created[0].coverPath) allowPath(created[0].coverPath);
-        } else {
-          result.duplicates += 1;
-          try { await fs.promises.unlink(destPath); } catch { /* ignore */ }
-        }
-      } catch (err) {
-        result.failed += 1;
-        result.errors.push(
-          `${(item as Record<string, unknown> | null)?.fileName ?? 'track'} — ${err instanceof Error ? err.message : 'import failed'}`,
-        );
-      }
-    }
-
-    if (data.wallpaper) {
-      const wallpaper = data.wallpaper;
-      const blobBase64 = wallpaper.blob as string | undefined;
-      const kind = wallpaper.kind === 'video' ? 'video' : 'image';
-      const ext = kind === 'video' ? '.mp4' : '.jpg';
-      const wallpaperName = (typeof wallpaper.fileName === 'string' ? wallpaper.fileName : `wallpaper${ext}`)
-        .replace(/[^a-z0-9.\-_]/gi, '_') || `wallpaper${ext}`;
-      const wallpaperDest = uniqueDestination(destinationFolder, wallpaperName);
-      if (typeof blobBase64 === 'string') {
-        try {
-          await fs.promises.writeFile(wallpaperDest, Buffer.from(blobBase64, 'base64'));
-          const stat = await fs.promises.stat(wallpaperDest);
-          setWallpaper({
-            filePath: wallpaperDest,
-            fileName: path.basename(wallpaperDest),
-            kind,
-            mimeType: wallpaper.mimeType as string ?? (kind === 'video' ? 'video/mp4' : 'image/jpeg'),
-            fileSize: stat.size,
-            updatedAt: Date.now(),
-          });
-          allowPath(wallpaperDest);
-          setWallpaperPath(wallpaperDest, kind);
-          result.wallpaper = true;
-        } catch (err) {
-          result.errors.push(`Wallpaper — ${err instanceof Error ? err.message : 'failed'}`);
-        }
-      }
-    }
-
-    if (data.preferences) {
-      try {
-        setPreferences(data.preferences as Partial<Preferences>);
-        result.preferences = true;
-      } catch (err) {
-        result.errors.push(`Preferences — ${err instanceof Error ? err.message : 'failed'}`);
-      }
-    }
-
-    clearCancel(requestId);
-    sendProgress('migration:progress', {
-      current: data.tracks.length,
-      total: data.tracks.length,
-      fileName: '',
-    });
+    await ensureWritable(musicDir());
+  } catch (err) {
+    result.failed = files.length;
+    result.errors.push(`Valor's media folder is not writable: ${musicDir()} (${(err as Error).message})`);
     return result;
   }
-);
+  for (let i = 0; i < files.length; i += 1) {
+    if (cancelled.has(requestId)) {
+      result.cancelled = true;
+      break;
+    }
+    progress(requestId, i + 1, files.length, path.basename(files[i].source));
+    countOutcome(result, await ingestAudio(files[i].source, files[i].destDir, coverCacheDir));
+  }
+  cancelled.delete(requestId);
+  return result;
+}
 
-function uniqueDestination(folder: string, fileName: string): string {
-  const dest = path.join(folder, fileName);
-  let exists = true;
-  try { fs.statSync(dest); } catch { exists = false; }
-  if (!exists) return dest;
-  const dot = fileName.lastIndexOf('.');
-  const base = dot > 0 ? fileName.slice(0, dot) : fileName;
-  const ext = dot > 0 ? fileName.slice(dot) : '';
-  let counter = 1;
-  while (true) {
-    const candidate = path.join(folder, `${base} (${counter})${ext}`);
-    try { fs.statSync(candidate); counter += 1; continue; } catch { return candidate; }
+handle('library:importFiles', async (requestId) => {
+  const id = str(requestId);
+  const res = await dialog.showOpenDialog(mainWindow!, {
+    title: 'Import music into Valor',
+    properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Audio', extensions: AUDIO_EXTS }, { name: 'All files', extensions: ['*'] }],
+  });
+  if (res.canceled || res.filePaths.length === 0) return null;
+  return runImport(id, res.filePaths.map((source) => ({ source, destDir: musicDir() })));
+});
+
+handle('library:importFolder', async (requestId) => {
+  const id = str(requestId);
+  const res = await dialog.showOpenDialog(mainWindow!, { title: 'Import a music folder into Valor', properties: ['openDirectory'] });
+  const root = res.filePaths[0];
+  if (res.canceled || !root) return null;
+  if (isInside(libraryFolder(), root)) {
+    return { imported: 0, duplicates: 0, unsupported: 0, failed: 1, cancelled: false, errors: ['That folder is inside Valor\'s own media folder. Choose a folder outside it.'] };
+  }
+  progress(id, 0, 0, 'Scanning folder…');
+  const all = await walk(root);
+  const audio = all.filter((f) => AUDIO_EXTS.includes(ext(f)));
+  const base = safeName(path.basename(root) || 'Imported Folder');
+  const result = await runImport(
+    id,
+    // Keep the chosen folder's structure: Music\<folder>\<sub folders>\<file>
+    audio.map((source) => ({
+      source,
+      destDir: path.join(musicDir(), base, ...path.relative(root, path.dirname(source)).split(path.sep).filter(Boolean).map(safeName)),
+    })),
+  );
+  result.unsupported += all.length - audio.length;
+  if (all.length - audio.length > 0) result.errors.push(`${all.length - audio.length} non-audio file(s) in the folder were skipped.`);
+  return result;
+});
+
+handle('library:removeTrack', async (trackId) => {
+  const id = str(trackId);
+  const track = getTracks().find((t) => t.id === id);
+  if (!track) return { removed: false, deletedCopy: false, cancelled: false, error: 'Track not found.' };
+  const canDeleteCopy = track.isManaged && track.isAvailable && isInside(libraryFolder(), track.filePath);
+  const buttons = canDeleteCopy
+    ? ['Remove from library', 'Remove and delete Valor\'s copy', 'Cancel']
+    : ['Remove from library', 'Cancel'];
+  const { response } = await dialog.showMessageBox(mainWindow!, {
+    type: 'question',
+    title: 'Remove track',
+    message: `Remove "${track.title}" from Valor?`,
+    detail: canDeleteCopy
+      ? `Removing keeps Valor's copy on disk:\n${track.filePath}\n\nDeleting also moves that copy to the Recycle Bin. Your original file (the one you imported from) is never touched.`
+      : 'Only the library entry is removed. No files are deleted.',
+    buttons,
+    cancelId: buttons.length - 1,
+    defaultId: 0,
+    noLink: true,
+  });
+  if (response === buttons.length - 1) return { removed: false, deletedCopy: false, cancelled: true };
+  const paths = getTrackPaths(id);
+  deleteTrack(id);
+  if (paths?.coverPath) await fs.promises.unlink(paths.coverPath).catch(() => {});
+  if (canDeleteCopy && response === 1) {
+    try {
+      await shell.trashItem(track.filePath);
+      return { removed: true, deletedCopy: true, cancelled: false };
+    } catch (err) {
+      return { removed: true, deletedCopy: false, cancelled: false, error: `Removed from library, but the copy could not be deleted: ${(err as Error).message}` };
+    }
+  }
+  return { removed: true, deletedCopy: false, cancelled: false };
+});
+
+handle('library:relinkTrack', async (trackId) => {
+  const id = str(trackId);
+  const res = await dialog.showOpenDialog(mainWindow!, {
+    title: 'Locate the missing audio file',
+    properties: ['openFile'],
+    filters: [{ name: 'Audio', extensions: AUDIO_EXTS }],
+  });
+  const source = res.filePaths[0];
+  if (res.canceled || !source) return false;
+  const head = Buffer.alloc(16);
+  const fd = await fs.promises.open(source, 'r');
+  await fd.read(head, 0, 16, 0).finally(() => fd.close());
+  if (!looksLikeAudio(head, ext(source))) throw new Error('That file is not a valid audio file.');
+  const dest = await copyIntoFolder(source, musicDir(), path.basename(source));
+  const stat = await fs.promises.stat(dest);
+  return replaceTrackFile(id, { filePath: dest, fileName: path.basename(dest), contentHash: await hashFile(dest), fileSize: stat.size, lastModified: stat.mtimeMs });
+});
+
+handle('library:updateDuration', (trackId, seconds) => {
+  if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 && seconds < 86400) {
+    updateTrackDuration(str(trackId), seconds);
+  }
+});
+
+/** The cover cache is safe to delete: missing covers are re-extracted from the audio. */
+async function regenerateMissingCovers(): Promise<void> {
+  for (const t of getTracks()) {
+    const paths = getTrackPaths(t.id);
+    if (!paths?.coverPath || !t.isAvailable || fs.existsSync(paths.coverPath)) continue;
+    try {
+      const meta = await parseAudioFile(t.filePath, t.fileName, t.fileSize);
+      if (meta.coverBlob) {
+        await fs.promises.mkdir(coverCacheDir, { recursive: true });
+        await fs.promises.writeFile(paths.coverPath, meta.coverBlob);
+      }
+    } catch {
+      // leave it; the UI falls back to the default cover
+    }
   }
 }
+
+/* ------------------------------------------------------- settings/wallpaper */
+
+handle('settings:get', () => getPreferences());
+handle('settings:save', (patch) => setPreferences(sanitizePreferences(patch)));
+
+function wallpaperInfo(): WallpaperInfo | null {
+  const row = getWallpaperRow();
+  if (!row) return null;
+  return { kind: row.kind, fileName: row.fileName, version: row.updatedAt, missing: !fs.existsSync(row.filePath) };
+}
+
+async function chooseAndInstall(source: string): Promise<WallpaperInfo> {
+  await ensureWritable(wallpaperDir());
+  await installWallpaper(source, wallpaperDir());
+  return wallpaperInfo()!;
+}
+
+handle('wallpaper:get', () => wallpaperInfo());
+
+handle('wallpaper:choose', async () => {
+  const res = await dialog.showOpenDialog(mainWindow!, {
+    title: 'Choose a Valor wallpaper',
+    properties: ['openFile'],
+    filters: [
+      { name: 'Images and videos', extensions: [...IMAGE_EXTS, ...VIDEO_EXTS] },
+      { name: 'Images', extensions: IMAGE_EXTS },
+      { name: 'Videos', extensions: VIDEO_EXTS },
+    ],
+  });
+  const source = res.filePaths[0];
+  if (res.canceled || !source) return null;
+  try {
+    return { wallpaper: await chooseAndInstall(source) };
+  } catch (err) {
+    return { wallpaper: wallpaperInfo(), error: (err as Error).message };
+  }
+});
+
+// Restoring the default only clears the setting; Valor's wallpaper copy stays in the Wallpapers folder.
+handle('wallpaper:clear', () => clearWallpaperRow());
+
+/* -------------------------------------------------------------- listening */
+
+function segment(v: unknown): ListeningSegment {
+  const s = (v ?? {}) as Record<string, unknown>;
+  const text = (x: unknown) => (typeof x === 'string' ? x.slice(0, 500) : '');
+  const durationSec = Number(s.durationSec);
+  if (!(durationSec > 0 && durationSec < 86400)) throw new Error('Invalid segment');
+  if (Number.isNaN(Date.parse(text(s.startedAt))) || Number.isNaN(Date.parse(text(s.endedAt)))) throw new Error('Invalid segment');
+  return {
+    trackId: str(s.trackId),
+    trackTitle: text(s.trackTitle),
+    trackArtist: text(s.trackArtist),
+    trackAlbum: text(s.trackAlbum),
+    startedAt: text(s.startedAt),
+    endedAt: text(s.endedAt),
+    durationSec,
+  };
+}
+
+handle('listening:record', (s) => recordSegment(segment(s)));
+ipcMain.on('listening:flush', (event, s) => {
+  try {
+    if (!trusted(event)) throw new Error('Untrusted sender');
+    recordSegment(segment(s));
+    event.returnValue = true;
+  } catch {
+    event.returnValue = false;
+  }
+});
+handle('listening:stats', () => getListeningStats());
+
+/* -------------------------------------------------------------- migration */
+
+handle('migration:run', async (requestId) => {
+  const id = str(requestId);
+  const pick = await dialog.showOpenDialog(mainWindow!, {
+    title: 'Choose the folder exported from the Valor browser version',
+    properties: ['openDirectory'],
+  });
+  const exportDir = pick.filePaths[0];
+  if (pick.canceled || !exportDir) return null;
+
+  let manifest: ExportManifest;
+  try {
+    manifest = await readExportManifest(exportDir);
+  } catch {
+    await dialog.showMessageBox(mainWindow!, {
+      type: 'error',
+      message: 'That folder is not a complete Valor browser export.',
+      detail: 'Choose the folder created by "Export Browser Library" (it contains valor-export.json). An interrupted export has no valor-export.json; run the export again.',
+    });
+    return null;
+  }
+
+  // Ask the user to confirm (or change) where the media copies will go.
+  for (;;) {
+    const { response } = await dialog.showMessageBox(mainWindow!, {
+      type: 'question',
+      title: 'Migrate browser library',
+      message: `Copy ${manifest.tracks.length} track(s) into Valor's media folder?`,
+      detail: `Destination: ${path.join(musicDir(), 'From Browser')}\n\nThe browser version and its data are not changed or deleted.`,
+      buttons: ['Copy here', 'Choose another folder…', 'Cancel'],
+      cancelId: 2,
+      defaultId: 0,
+      noLink: true,
+    });
+    if (response === 2) return null;
+    if (response === 0) break;
+    const res = await dialog.showOpenDialog(mainWindow!, { title: 'Choose the Valor media folder', defaultPath: libraryFolder(), properties: ['openDirectory', 'createDirectory'] });
+    if (!res.canceled && res.filePaths[0]) {
+      try {
+        await ensureWritable(res.filePaths[0]);
+        setSetting('libraryFolder', res.filePaths[0]);
+      } catch (err) {
+        await dialog.showMessageBox(mainWindow!, { type: 'error', message: 'Valor cannot write to that folder.', detail: (err as Error).message });
+      }
+    }
+  }
+
+  try {
+    await ensureWritable(musicDir());
+  } catch (err) {
+    await dialog.showMessageBox(mainWindow!, { type: 'error', message: 'Valor cannot write to its media folder.', detail: (err as Error).message });
+    return null;
+  }
+  const result = await runMigration({
+    exportDir,
+    manifest,
+    musicDir: musicDir(),
+    wallpaperDir: wallpaperDir(),
+    coverCacheDir,
+    isCancelled: () => cancelled.has(id),
+    onProgress: (current, total, fileName) => progress(id, current, total, fileName),
+  });
+  cancelled.delete(id);
+  return result;
+});

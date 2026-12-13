@@ -32,7 +32,7 @@
   z-index: 5;
   margin-left: clamp(210px, 26vw, 370px);
   margin-right: 76px;
-  padding: 26px 24px 136px;
+  padding: 26px 24px 250px; /* room to scroll rows clear of the fixed player dock */
   max-width: 1040px;
   display: flex;
   flex-direction: column;
@@ -555,6 +555,7 @@
 .track-card {
   width: 100%;
   text-align: left;
+  cursor: pointer;
   padding: 10px 12px;
   border-radius: 16px;
   border: 1px solid var(--border-subtle);
@@ -833,7 +834,7 @@
   .main-stage {
     margin-left: 165px;
     margin-right: 68px;
-    padding: 20px 18px 140px;
+    padding: 20px 18px 250px;
   }
 }
 
@@ -913,7 +914,7 @@
   .main-stage {
     margin-left: 0;
     margin-right: 0;
-    padding: 16px 14px 132px;
+    padding: 16px 14px 250px;
     gap: 14px;
   }
 

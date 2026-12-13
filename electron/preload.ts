@@ -1,43 +1,34 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { ValorAPI } from './lib/valor-api-types';
+import type { ProgressEvent, ValorAPI } from './lib/valor-api-types';
 
-const API: ValorAPI = {
-  pickAudioFiles: () => ipcRenderer.invoke('dialog:pickAudioFiles', {}),
-  pickFile: (accept) => ipcRenderer.invoke('dialog:pickFile', { accept }),
-  pickFolder: () => ipcRenderer.invoke('dialog:pickFolder', {}),
-  pickWallpaper: () => ipcRenderer.invoke('dialog:pickWallpaper', {}),
-  getTracks: () => ipcRenderer.invoke('library:getTracks', {}),
-  importFiles: (args) => ipcRenderer.invoke('library:importFiles', args),
-  importFolder: (args) => ipcRenderer.invoke('library:importFolder', args),
-  cancelOperation: (requestId) =>
-    void ipcRenderer.send('library:importCancel', requestId),
-  removeTrack: (args) => ipcRenderer.invoke('library:removeTrack', args),
-  locateTrack: (args) => ipcRenderer.invoke('library:locateTrack', args),
-  updateDuration: (args) => ipcRenderer.invoke('library:updateDuration', args),
-  getPreferences: () => ipcRenderer.invoke('settings:getPreferences', {}),
-  savePreferences: (args) => ipcRenderer.invoke('settings:savePreferences', args),
-  getWallpaper: () => ipcRenderer.invoke('wallpaper:getWallpaper', {}),
-  saveWallpaper: (args) => ipcRenderer.invoke('wallpaper:saveWallpaper', args),
-  clearWallpaper: () => ipcRenderer.invoke('wallpaper:clearWallpaper', {}),
-  recordSegment: (args) => ipcRenderer.invoke('listening:recordSegment', args),
-  flushListening: (args) =>
-    ipcRenderer.sendSync('listening:flushSegment', args) as unknown as boolean,
-  getListeningStats: () => ipcRenderer.invoke('listening:getListeningStats', {}),
-  importBrowserExport: (args) =>
-    ipcRenderer.invoke('migration:importBrowserExport', args),
-  onIpcEvent: (channel, listener) => {
-    const handler = (_event: unknown, payload: unknown) => {
-      listener(payload);
+// Only these specific operations are exposed; no raw ipcRenderer, fs or Node APIs.
+const api: ValorAPI = {
+  getAppInfo: () => ipcRenderer.invoke('app:getInfo'),
+  chooseLibraryFolder: () => ipcRenderer.invoke('app:chooseLibraryFolder'),
+  openLibraryFolder: () => ipcRenderer.invoke('app:openLibraryFolder'),
+  getTracks: () => ipcRenderer.invoke('library:getTracks'),
+  importFiles: (requestId) => ipcRenderer.invoke('library:importFiles', requestId),
+  importFolder: (requestId) => ipcRenderer.invoke('library:importFolder', requestId),
+  cancelOperation: (requestId) => ipcRenderer.send('valor:cancel', requestId),
+  removeTrack: (id) => ipcRenderer.invoke('library:removeTrack', id),
+  relinkTrack: (id) => ipcRenderer.invoke('library:relinkTrack', id),
+  updateDuration: (id, durationSec) => ipcRenderer.invoke('library:updateDuration', id, durationSec),
+  getPreferences: () => ipcRenderer.invoke('settings:get'),
+  savePreferences: (patch) => ipcRenderer.invoke('settings:save', patch),
+  getWallpaper: () => ipcRenderer.invoke('wallpaper:get'),
+  chooseWallpaper: () => ipcRenderer.invoke('wallpaper:choose'),
+  clearWallpaper: () => ipcRenderer.invoke('wallpaper:clear'),
+  recordSegment: (segment) => ipcRenderer.invoke('listening:record', segment),
+  flushSegment: (segment) => ipcRenderer.sendSync('listening:flush', segment) === true,
+  getListeningStats: () => ipcRenderer.invoke('listening:stats'),
+  migrateBrowserExport: (requestId) => ipcRenderer.invoke('migration:run', requestId),
+  onProgress: (listener) => {
+    const handler = (_e: unknown, payload: ProgressEvent) => listener(payload);
+    ipcRenderer.on('valor:progress', handler);
+    return () => {
+      ipcRenderer.off('valor:progress', handler);
     };
-    ipcRenderer.on(channel, handler);
-    return () => void ipcRenderer.off(channel, handler);
   },
 };
 
-contextBridge.exposeInMainWorld('valorAPI', API);
-
-declare global {
-  interface Window {
-    valorAPI: ValorAPI;
-  }
-}
+contextBridge.exposeInMainWorld('valorAPI', api);

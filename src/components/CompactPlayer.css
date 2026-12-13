@@ -287,3 +287,27 @@
     padding: 10px 14px 10px 36px;
   }
 }
+
+.compact-player-volume {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.compact-player-volume input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent-custom);
+  height: 4px;
+}
+
+.compact-player-volume span:last-child {
+  min-width: 3ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

@@ -1,154 +1,85 @@
 import { protocol } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getCoverPath } from './db';
+import { Readable } from 'node:stream';
+import { getTrackPaths, getWallpaperRow } from './db';
 
 /**
- * App-controlled local asset protocol: `valor://<kind>/<target>`
+ * App-controlled local media protocol. The renderer never sees file:// URLs and
+ * can never name a path: every URL is an ID that the main process resolves
+ * through the database.
  *
- * The renderer never receives direct file paths or file:// URLs. All local
- * media (audio, cover art, wallpaper) is served through this scheme. The main
- * process validates every request against an allowlist of paths it itself
- * opened via user file dialogs, so the renderer cannot enumerate or read
- * arbitrary filesystem locations.
- *
- * Supported URLs:
- *   valor://file/<encoded absolute path>   - imported audio (track source)
- *   valor://cover/<trackId>                - extracted cover-art cache file
- *   valor://wallpaper                      - current desktop wallpaper file
+ *   valor://media/<trackId>   audio file of a library track (supports Range)
+ *   valor://cover/<trackId>   cached cover art of a track
+ *   valor://wallpaper/<ver>   the active wallpaper (supports Range for video)
  */
 
-type Kind = 'file' | 'cover' | 'wallpaper';
+const MIME: Record<string, string> = {
+  '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav',
+  '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg',
+  '.weba': 'audio/webm',
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp',
+  '.gif': 'image/gif', '.avif': 'image/avif', '.bmp': 'image/bmp',
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.ogv': 'video/ogg', '.mov': 'video/quicktime',
+};
 
-// Paths the main process has opened through explicit user selection.
-const allowedPaths = new Set<string>();
-let wallpaperPath: string | null = null;
-let wallpaperKind: 'image' | 'video' | null = null;
-
-export function setWallpaperPath(filePath: string | null, kind: 'image' | 'video' | null = null): void {
-  wallpaperPath = filePath ? normalizeAllowed(filePath) : null;
-  wallpaperKind = kind;
+export function registerValorScheme(): void {
+  protocol.registerSchemesAsPrivileged([
+    { scheme: 'valor', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  ]);
 }
 
-function normalizeAllowed(filePath: string): string {
-  return path.normalize(filePath);
+function resolve(url: URL): string | null {
+  const id = decodeURIComponent(url.pathname.replace(/^\//, ''));
+  if (url.hostname === 'media') return getTrackPaths(id)?.filePath ?? null;
+  if (url.hostname === 'cover') return getTrackPaths(id)?.coverPath ?? null;
+  if (url.hostname === 'wallpaper') return getWallpaperRow()?.filePath ?? null;
+  return null;
 }
 
-export function allowPath(filePath: string): void {
-  allowedPaths.add(normalizeAllowed(filePath));
-}
-
-export function allowPaths(filePaths: string[]): void {
-  for (const filePath of filePaths) {
-    allowPath(filePath);
-  }
-}
-
-export function removeAllowedPath(filePath: string): void {
-  allowedPaths.delete(normalizeAllowed(filePath));
-}
-
-export function clearAllowedPaths(): void {
-  allowedPaths.clear();
-}
-
-export function isAllowed(filePath: string): boolean {
-  return allowedPaths.has(normalizeAllowed(filePath));
-}
-
-function mimeForPath(filePath: string, hint?: 'audio' | 'video' | 'image'): string {
-  const ext = path.extname(filePath).toLowerCase();
-
-  // A few extensions are shared between audio and video; the hint disambiguates.
-  if (ext === '.ogg' || ext === '.oga') {
-    return hint === 'video' ? 'video/ogg' : 'audio/ogg';
-  }
-  if (ext === '.webm') {
-    return hint === 'video' ? 'video/webm' : 'audio/webm';
-  }
-
-  switch (ext) {
-    case '.mp3':
-      return 'audio/mpeg';
-    case '.m4a':
-    case '.aac':
-      return 'audio/mp4';
-    case '.wav':
-      return 'audio/wav';
-    case '.flac':
-      return 'audio/flac';
-    case '.opus':
-      return 'audio/opus';
-    case '.weba':
-      return 'audio/webm';
-    case '.jpg':
-    case '.jpeg':
-      return 'image/jpeg';
-    case '.png':
-      return 'image/png';
-    case '.webp':
-      return 'image/webp';
-    case '.gif':
-      return 'image/gif';
-    case '.avif':
-      return 'image/avif';
-    case '.svg':
-      return 'image/svg+xml';
-    case '.mp4':
-    case '.m4v':
-      return 'video/mp4';
-    case '.ogv':
-      return 'video/ogg';
-    case '.mov':
-      return 'video/quicktime';
-    default:
-      return 'application/octet-stream';
-  }
-}
-
-export function registerValorProtocol(): void {
-  const handler = (request: any, callback: any) => {
-    try {
-      const url = new URL(request.url);
-      const segments = url.pathname.split('/').filter(Boolean);
-      const kind = segments[0] as Kind | undefined;
-      const rest = segments.slice(1);
-
-      let filePath: string | null = null;
-      let hint: 'audio' | 'video' | 'image' | undefined;
-
-      if (kind === 'file') {
-        filePath = decodeURIComponent(rest.join('/'));
-        hint = 'audio';
-      } else if (kind === 'cover') {
-        const trackId = rest.join('/');
-        filePath = getCoverPath(trackId) ?? null;
-        hint = 'image';
-      } else if (kind === 'wallpaper') {
-        filePath = wallpaperPath;
-        hint = wallpaperKind ?? undefined;
-      }
-
-      if (!filePath || !path.isAbsolute(filePath)) {
-        throw new Error('unsupported valor url');
-      }
-      if (!isAllowed(filePath)) {
-        throw new Error('path not allowed');
-      }
-      if (!fs.existsSync(filePath)) {
-        throw new Error('file missing');
-      }
-      const stat = fs.statSync(filePath);
-      if (!stat.isFile()) {
-        throw new Error('not a file');
-      }
-      callback({ path: filePath, mimeType: mimeForPath(filePath, hint) });
-    } catch (err) {
-      // eslint-disable-next-line no-console
-      console.error('[valor protocol]', err);
-      callback({ error: -6 }); // net::ERR_FILE_NOT_FOUND-ish
+async function serveFile(filePath: string, rangeHeader: string | null): Promise<Response> {
+  const stat = await fs.promises.stat(filePath);
+  if (!stat.isFile()) return new Response('Not found', { status: 404 });
+  const type = MIME[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream';
+  const size = stat.size;
+  const match = rangeHeader ? /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim()) : null;
+  if (match && size > 0) {
+    let start = match[1] ? Number(match[1]) : NaN;
+    let end = match[2] ? Number(match[2]) : size - 1;
+    if (Number.isNaN(start)) {
+      start = Math.max(0, size - end); // suffix range: last N bytes
+      end = size - 1;
     }
-  };
+    end = Math.min(end, size - 1);
+    if (start > end || start >= size) {
+      return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
+    }
+    const body = Readable.toWeb(fs.createReadStream(filePath, { start, end })) as ReadableStream;
+    return new Response(body, {
+      status: 206,
+      headers: {
+        'Content-Type': type,
+        'Content-Length': String(end - start + 1),
+        'Content-Range': `bytes ${start}-${end}/${size}`,
+        'Accept-Ranges': 'bytes',
+      },
+    });
+  }
+  const body = Readable.toWeb(fs.createReadStream(filePath)) as ReadableStream;
+  return new Response(body, {
+    status: 200,
+    headers: { 'Content-Type': type, 'Content-Length': String(size), 'Accept-Ranges': 'bytes' },
+  });
+}
 
-  protocol.registerFileProtocol('valor', handler);
+export function handleValorProtocol(): void {
+  protocol.handle('valor', async (request) => {
+    try {
+      const filePath = resolve(new URL(request.url));
+      if (!filePath || !path.isAbsolute(filePath)) return new Response('Not found', { status: 404 });
+      return await serveFile(filePath, request.headers.get('Range'));
+    } catch {
+      return new Response('Not found', { status: 404 });
+    }
+  });
 }
