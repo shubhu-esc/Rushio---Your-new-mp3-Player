@@ -128,9 +128,12 @@ import { FoldersPanel } from './components/FoldersPanel';
 import { IncrementalList } from './components/IncrementalList';
 import { MetadataEditor } from './components/MetadataEditor';
 import { TrackDetails } from './components/TrackDetails';
+import { SleepMode } from './components/SleepMode';
+import { ChatHelper } from './components/ChatHelper';
+import { matchTracks, parseIntent } from './assistant/intent';
 import { levelDb, setTrackLevel } from './audio/equalizer';
 import { cancelCrossfade, fadeInMain, startTail } from './audio/crossfade';
-import { getPlayback, loadPlayback, usePlayback } from './audio/playbackPrefs';
+import { getPlayback, loadPlayback, setPlayback, usePlayback } from './audio/playbackPrefs';
 import './App.css';
 
 interface LibraryTrack extends PlayerTrackSummary {
@@ -409,6 +412,15 @@ export function App() {
   const [songFilter, setSongFilter] = useState<SongFilter>('all');
   const [sortKey, setSortKey] = useState<SortKey>('library');
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  const [sleepMode, setSleepMode] = useState(false);
+  // Songs tab layout: the compact list, or the earlier glass cards. Remembered on this PC.
+  const [listMode, setListModeState] = useState<'list' | 'cards'>(() =>
+    localStorage.getItem('valor:listMode') === 'cards' ? 'cards' : 'list',
+  );
+  const setListMode = (mode: 'list' | 'cards') => {
+    localStorage.setItem('valor:listMode', mode);
+    setListModeState(mode);
+  };
   const [sleepTimer, setSleepTimer] = useState<SleepTimer>(null);
   const sleepTimerRef = useRef<SleepTimer>(null);
   const [nameDialog, setNameDialog] = useState<NameDialogState | null>(null);
@@ -504,18 +516,7 @@ export function App() {
       document.documentElement.style.setProperty('--dock-space', `${band + 16}px`);
     });
     ro.observe(dock);
-    // The strip is only needed when content reaches it, which is exactly when the page scrolls
-    // (the stage's bottom padding equals the strip). Short pages keep the full wallpaper.
-    const root = document.documentElement;
-    const sync = () => root.toggleAttribute('data-dock-band', root.scrollHeight > window.innerHeight + 1);
-    const stage = new ResizeObserver(sync);
-    stage.observe(document.body);
-    window.addEventListener('resize', sync);
-    return () => {
-      ro.disconnect();
-      stage.disconnect();
-      window.removeEventListener('resize', sync);
-    };
+    return () => ro.disconnect();
   }, []);
 
   // Startup milestones for timing (read with performance.getEntriesByType('mark')); no runtime cost.
@@ -2093,7 +2094,7 @@ export function App() {
       else if (nowPlayingOpen) setNowPlayingOpen(false);
       return;
     }
-    if ((e.ctrlKey && e.key.toLowerCase() === 'f') || (!typing && !e.ctrlKey && e.key === '/')) {
+    if (!sleepMode && ((e.ctrlKey && e.key.toLowerCase() === 'f') || (!typing && !e.ctrlKey && e.key === '/'))) {
       e.preventDefault();
       setNowPlayingOpen(false);
       searchInputRef.current?.focus();
@@ -2144,6 +2145,66 @@ export function App() {
     } catch (err) {
       apply(track.isFavorite);
       setStatusBanner({ tone: 'error', message: `Could not update favorites: ${errText(err)}` });
+    }
+  };
+
+  // Ask Valor: one typed line becomes one player action, answered in plain words. Nothing leaves the PC.
+  const answerChat = (text: string): string => {
+    const intent = parseIntent(text);
+    const playable = libraryTracks.filter((t) => t.source === 'imported' && t.isAvailable !== false);
+    const now = activeTrack?.source === 'imported' ? activeTrack : null;
+    switch (intent.kind) {
+      case 'play': {
+        const found = matchTracks(intent.query, playable);
+        if (!found.length) return `Nothing in your library matches "${intent.query}".`;
+        if (now?.id === found[0].id && isPlaying) return `"${found[0].title}" is already playing.`;
+        handleSelectTrack(found[0], found);
+        return found.length === 1
+          ? `Playing "${found[0].title}" by ${found[0].artistName}.`
+          : `Playing ${found.length} matches, starting with "${found[0].title}".`;
+      }
+      case 'pause':
+        if (!isPlaying) return 'Nothing is playing right now.';
+        handleTogglePlay();
+        return 'Paused.';
+      case 'resume':
+        if (isPlaying) return 'Already playing.';
+        if (!playable.length) return 'Import some music first, then I can play it.';
+        handleTogglePlay();
+        return now ? `Playing "${now.title}".` : 'Playing your songs.';
+      case 'next':
+      case 'previous':
+        if (!now) return 'Nothing is playing right now.';
+        handleStepTrack(intent.kind === 'next' ? 1 : -1);
+        return intent.kind === 'next' ? 'Skipped to the next song.' : 'Back to the previous song.';
+      case 'shuffle':
+        commitQueue(setShuffle(queueRef.current, intent.on));
+        return intent.on ? 'Shuffle is on.' : 'Shuffle is off.';
+      case 'leveling':
+        setPlayback({ leveling: intent.on });
+        return intent.on ? 'Volume leveling is on.' : 'Volume leveling is off.';
+      case 'crossfade':
+        setPlayback({ crossfadeSec: intent.seconds });
+        return intent.seconds ? `Crossfade set to ${intent.seconds} seconds.` : 'Crossfade is off.';
+      case 'nowPlaying':
+        return now ? `${isPlaying ? 'Playing' : 'Paused on'} "${now.title}" by ${now.artistName}, from ${now.albumTitle}.` : 'Nothing is playing right now.';
+      case 'count':
+        return `You have ${playable.length} ${playable.length === 1 ? 'song' : 'songs'} ready to play.`;
+      case 'sleep':
+        setSleepMode(true);
+        return 'Sleep mode on. Press Esc to wake up.';
+      case 'help':
+        return [
+          'play <song, artist or album>',
+          'pause / resume / next / previous',
+          "what's playing / how many songs",
+          'shuffle on or off',
+          'leveling on or off',
+          'crossfade 2, 4, 6 or off',
+          'sleep mode',
+        ].join('\n');
+      default:
+        return 'I only understand player commands. Type "help" to see them.';
     }
   };
 
@@ -2327,6 +2388,7 @@ export function App() {
     index = 0,
     list?: LibraryTrack[],
     playlistCtx?: { pl: Playlist; index: number },
+    cards = false,
   ) => {
     const rowKey = `${track.id}:${index}`;
     const isCurrent = activeTrack?.id === track.id;
@@ -2359,7 +2421,7 @@ export function App() {
               accentHex={track.accentHex}
               coverUrl={track.coverUrl}
               alt={`${track.albumTitle} cover`}
-              size={40}
+              size={cards ? 52 : 40}
             />
             <span className="track-play-overlay" aria-hidden="true">
               <PlayIcon size={14} />
@@ -2447,14 +2509,14 @@ export function App() {
 
   const sectionLabel =
     activeNav === 'home'
-      ? 'HOME'
+      ? 'Home'
       : activeNav === 'albums'
-        ? 'ALBUMS'
+        ? 'Albums'
         : activeNav === 'artists'
-          ? 'ARTISTS'
+          ? 'Artists'
           : activeNav === 'playlists'
-            ? 'PLAYLISTS'
-            : 'TRACKS';
+            ? 'Playlists'
+            : 'Songs';
 
   return (
     <div className="app-shell">
@@ -2498,14 +2560,20 @@ export function App() {
         onWallpaperError={handleWallpaperRuntimeError}
       />
 
-      {/* Left cropped signature red vinyl hero */}
-      <div className="hero-vinyl-stage" aria-hidden="true">
-        <div className="hero-vinyl-wrap">
+      {/* The red vinyl rests in the bottom-left corner; clicking it opens sleep mode. */}
+      <div className="hero-vinyl-stage">
+        <button
+          type="button"
+          className="hero-vinyl-wrap"
+          onClick={() => setSleepMode(true)}
+          aria-label="Open sleep mode"
+          title="Sleep mode"
+        >
           <VinylDisc
             variant="blaze"
             spinning={isPlaying && activeTrack?.source === 'imported' && !stillBackground}
           />
-        </div>
+        </button>
       </div>
 
       {/* Main glassmorphic workspace */}
@@ -2571,7 +2639,7 @@ export function App() {
               onClick={() => handleSwitchNav('home')}
             >
               <HomeIcon size={14} />
-              <span>HOME</span>
+              <span>Home</span>
             </button>
             <button
               type="button"
@@ -2579,7 +2647,7 @@ export function App() {
               onClick={() => handleSwitchNav('songs')}
             >
               <MusicNoteIcon size={14} />
-              <span>SONGS</span>
+              <span>Songs</span>
             </button>
             <button
               type="button"
@@ -2587,7 +2655,7 @@ export function App() {
               onClick={() => handleSwitchNav('albums')}
             >
               <DiscIcon size={14} />
-              <span>ALBUMS</span>
+              <span>Albums</span>
             </button>
             <button
               type="button"
@@ -2595,7 +2663,7 @@ export function App() {
               onClick={() => handleSwitchNav('artists')}
             >
               <ArtistIcon size={14} />
-              <span>ARTISTS</span>
+              <span>Artists</span>
             </button>
             {isElectronApp && (
               <button
@@ -2604,7 +2672,7 @@ export function App() {
                 onClick={() => handleSwitchNav('playlists')}
               >
                 <PlaylistIcon size={14} />
-                <span>PLAYLISTS</span>
+                <span>Playlists</span>
               </button>
             )}
           </nav>
@@ -2763,7 +2831,7 @@ export function App() {
                   }
                 }}
               >
-                IMPORT MUSIC
+                Import music
               </button>
               <button
                 type="button"
@@ -2777,7 +2845,7 @@ export function App() {
                   }
                 }}
               >
-                IMPORT FOLDER
+                Import folder
               </button>
               {isElectronApp && (
                 <button
@@ -2787,7 +2855,7 @@ export function App() {
                   onClick={handleOpenYouTubeDialog}
                   title="Download one YouTube video's audio as MP3 (needs yt-dlp and ffmpeg)"
                 >
-                  FROM YOUTUBE
+                  From YouTube
                 </button>
               )}
               {isElectronApp && (
@@ -2798,7 +2866,7 @@ export function App() {
                   onClick={handleOpenSpotifyDialog}
                   title="Download a Spotify song, album or playlist as MP3 (audio matched on YouTube; needs yt-dlp and ffmpeg)"
                 >
-                  FROM SPOTIFY
+                  From Spotify
                 </button>
               )}
             </div>
@@ -2818,7 +2886,7 @@ export function App() {
               <p>Loading local library...</p>
             </div>
           ) : (
-            <>
+            <div className="view-body" key={activeNav}>
               {/* HOME VIEW */}
               {activeNav === 'home' && (
                 <div className="home-view-stack">
@@ -2898,6 +2966,19 @@ export function App() {
                           <option value="added">Date added (newest)</option>
                         </select>
                       </label>
+                      <div className="view-toggle" role="group" aria-label="Song layout">
+                        {(['list', 'cards'] as const).map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            className={listMode === mode ? 'is-active' : ''}
+                            aria-pressed={listMode === mode}
+                            onClick={() => setListMode(mode)}
+                          >
+                            {mode === 'list' ? 'List' : 'Cards'}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   )}
                   {songTracks.length === 0 ? (
@@ -2917,9 +2998,12 @@ export function App() {
                       </button>
                     </div>
                   ) : (
-                    <div className="tracks-grid">
-                      {trackListHead}
-                      <IncrementalList items={songTracks} render={(t, i, arr) => renderTrackCard(t, i, arr)} />
+                    <div className={`tracks-grid ${listMode === 'cards' ? 'is-cards' : ''}`}>
+                      {listMode === 'list' && trackListHead}
+                      <IncrementalList
+                        items={songTracks}
+                        render={(t, i, arr) => renderTrackCard(t, i, arr, undefined, listMode === 'cards')}
+                      />
                     </div>
                   )}
                 </>
@@ -3138,12 +3222,11 @@ export function App() {
                   )}
                 </>
               )}
-            </>
+            </div>
           )}
         </section>
       </main>
 
-      <div className="dock-band" aria-hidden="true" />
       {dropActive && (
         <div className="drop-overlay" aria-hidden="true">
           <div className="drop-target">
@@ -3151,6 +3234,20 @@ export function App() {
             <span>Valor copies them into its media folder. Folders: use Import Folder.</span>
           </div>
         </div>
+      )}
+      {!sleepMode && <ChatHelper answer={answerChat} />}
+      {sleepMode && (
+        <SleepMode
+          title={activeTrack?.source === 'imported' ? activeTrack.title : null}
+          artist={activeTrack?.source === 'imported' ? activeTrack.artistName : null}
+          isPlaying={isPlaying}
+          currentTimeSec={currentTimeSec}
+          durationSec={activeTrack?.durationSec ?? 0}
+          onTogglePlay={handleTogglePlay}
+          onPrev={() => handleStepTrack(-1)}
+          onNext={() => handleStepTrack(1)}
+          onWake={() => setSleepMode(false)}
+        />
       )}
       {detailsTrackId && (
         <TrackDetails

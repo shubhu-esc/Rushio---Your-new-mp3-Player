@@ -1,0 +1,223 @@
+/* Folded tab in the left strip, under the wordmark. */
+.chat-tab {
+  position: fixed;
+  top: 92px;
+  left: 30px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px 7px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-pill);
+  backdrop-filter: blur(var(--blur-panel));
+  -webkit-backdrop-filter: blur(var(--blur-panel));
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.2s ease, border-color 0.2s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.chat-tab:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  transform: translateX(2px);
+}
+
+.chat-tab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+/* Opened: the tab grows from its own corner into the chat panel. */
+.chat-panel {
+  position: fixed;
+  top: 92px;
+  left: 22px;
+  z-index: 40;
+  width: min(330px, calc(100vw - 44px));
+  height: min(440px, calc(100vh - 300px));
+  min-height: 300px;
+  display: grid;
+  grid-template-rows: auto 1fr auto auto;
+  border-radius: 20px;
+  border: 1px solid var(--border-strong);
+  /* Solid enough that the list behind never competes with the conversation. */
+  background: linear-gradient(var(--surface-modal), var(--surface-modal)), rgba(6, 8, 11, 0.94);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  box-shadow: var(--shadow-floating);
+  overflow: hidden;
+  transform-origin: top left;
+  animation: chat-open 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.chat-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 12px 10px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.chat-head strong {
+  font-size: 0.88rem;
+  color: var(--text-primary);
+}
+
+.chat-note {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.chat-close {
+  margin-left: auto;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-secondary);
+}
+
+.chat-log {
+  overflow-y: auto;
+  padding: 14px 14px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chat-msg {
+  margin: 0;
+  max-width: 86%;
+  padding: 8px 12px;
+  border-radius: 14px;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  white-space: pre-line;
+  animation: chat-msg-in 0.24s ease-out both;
+}
+
+.chat-msg.from-valor {
+  align-self: flex-start;
+  border-bottom-left-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-secondary);
+}
+
+.chat-msg.from-you {
+  align-self: flex-end;
+  border-bottom-right-radius: 4px;
+  background: var(--accent-gradient);
+  color: var(--text-on-accent);
+}
+
+.chat-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 14px 8px;
+}
+
+.chat-suggestions button {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+}
+
+.chat-suggestions button:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.chat-input {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.chat-input input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-input);
+  color: var(--text-primary);
+  font-size: 0.84rem;
+}
+
+.chat-input input:focus {
+  outline: none;
+  border-color: var(--border-accent);
+}
+
+.chat-input button {
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--accent-gradient);
+  color: var(--text-on-accent);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.chat-input button:disabled {
+  opacity: 0.45;
+}
+
+.chat-tab:focus-visible,
+.chat-panel button:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+@keyframes chat-open {
+  from { opacity: 0; transform: scale(0.6, 0.15); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes chat-msg-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (max-width: 1040px) {
+  .chat-tab {
+    left: 18px;
+  }
+}
+
+/* Narrow window: no left strip, so the tab sits in the header beside the wordmark. */
+@media (max-width: 780px) {
+  .chat-tab {
+    top: 17px;
+    left: 112px;
+    padding: 5px 12px 5px 9px;
+  }
+
+  .chat-panel {
+    top: 60px;
+    left: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-panel,
+  .chat-msg {
+    animation: none;
+  }
+}

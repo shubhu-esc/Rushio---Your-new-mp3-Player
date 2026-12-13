@@ -1055,19 +1055,6 @@
   opacity: 0.3;
 }
 
-/* Reserved strip for the floating player: rows scroll above it, never underneath the player. */
-.dock-band {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: var(--dock-band, 0px);
-  z-index: 20;
-  background: linear-gradient(to top, rgba(6, 10, 10, 0.92) calc(100% - 12px), rgba(6, 10, 10, 0));
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-}
-
 /* Keyboard focus and scrollIntoView keep rows above the player strip. */
 html {
   scroll-padding-bottom: var(--dock-band, 0px);
@@ -1185,14 +1172,6 @@ html {
   margin-left: auto;
 }
 
-.dock-band {
-  display: none;
-}
-
-html[data-dock-band] .dock-band {
-  display: block;
-}
-
 /* Track details dialog */
 .track-details {
   width: min(500px, 100%);
@@ -1269,4 +1248,307 @@ html[data-dock-band] .dock-band {
   font: inherit;
   text-decoration: underline;
   cursor: pointer;
+}
+
+/* ------------------------------------------------------------------ refinement pass
+   One spacing scale for every tab, one two-column grid for the tool row and the nav row,
+   sentence-case labels. */
+:root {
+  --space-stack: 14px;
+  --space-section: 18px;
+  --col-gap: 16px;
+}
+
+.main-stage {
+  gap: var(--space-section);
+}
+
+.top-tools {
+  gap: var(--col-gap);
+  align-items: stretch; /* Folders and Equalizer open together and keep one height */
+}
+
+.toolbar-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--col-gap);
+  align-items: stretch;
+}
+
+.toolbar-row > .nav-pills,
+.toolbar-row > .search-pill {
+  height: 44px;
+  box-sizing: border-box;
+}
+
+.nav-pills {
+  justify-content: space-between;
+  overflow: hidden;
+}
+
+.nav-pill-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
+  padding: 7px 8px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  transition: color 0.2s ease, background-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+@media (max-width: 760px) {
+  .toolbar-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.tool-title,
+.library-section-title h2,
+.listening-head h3 {
+  text-transform: none;
+  letter-spacing: 0.01em;
+  font-size: 0.92rem;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.import-btn {
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.tracks-head {
+  text-transform: none;
+  letter-spacing: 0.02em;
+  font-size: 0.74rem;
+}
+
+/* Header, then content, at the same distance on every tab; one gap inside each view. */
+.library-section,
+.view-body,
+.home-view-stack,
+.playlists-view {
+  gap: var(--space-stack);
+}
+
+.view-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.songs-toolbar {
+  margin-bottom: 0;
+}
+
+/* Left strip: wordmark in the top-left corner, the record resting in the bottom-left corner. */
+.brand-header {
+  justify-content: flex-end;
+  min-height: 34px;
+}
+
+.brand-wordmark {
+  position: fixed;
+  top: 22px;
+  left: 30px;
+  z-index: 6;
+  font-size: clamp(1.7rem, 2.3vw, 2.25rem);
+  letter-spacing: 0.04em;
+}
+
+.hero-vinyl-stage {
+  top: auto;
+  bottom: 0;
+  left: 0;
+  width: auto;
+  display: block;
+  z-index: 4;
+}
+
+.hero-vinyl-wrap {
+  display: block;
+  width: clamp(200px, 21vw, 300px);
+  height: clamp(200px, 21vw, 300px);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  pointer-events: auto;
+  transform: translate(-42%, 36%);
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1), filter 0.4s ease;
+}
+
+/* Hover: the record lifts a little out of its corner, inviting a click. */
+.hero-vinyl-wrap:hover {
+  transform: translate(-36%, 28%) rotate(-4deg);
+  filter: drop-shadow(0 28px 46px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 24px var(--accent-glow));
+}
+
+.hero-vinyl-wrap:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 6px;
+}
+
+@media (max-width: 1040px) {
+  .brand-wordmark {
+    left: 18px;
+  }
+
+  .hero-vinyl-wrap {
+    width: 190px;
+    height: 190px;
+    transform: translate(-48%, 40%);
+  }
+}
+
+@media (max-width: 780px) {
+  .brand-wordmark {
+    position: static;
+    margin-right: auto;
+  }
+
+  .brand-header {
+    padding-left: 0;
+    justify-content: space-between;
+  }
+
+  .hero-vinyl-stage {
+    top: auto;
+    left: 0;
+    width: auto;
+    height: auto;
+    opacity: 1;
+  }
+
+  .hero-vinyl-wrap {
+    width: 140px;
+    height: 140px;
+    transform: translate(-50%, 45%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-vinyl-wrap {
+    transition: none;
+  }
+}
+
+/* Songs layout toggle: List (compact table) or Cards (the earlier glass cards). */
+.view-toggle {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-pill);
+}
+
+.view-toggle button {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  transition: background-color 0.25s ease, color 0.2s ease;
+}
+
+.view-toggle button.is-active {
+  background: var(--accent-gradient);
+  color: var(--text-on-accent);
+}
+
+.tracks-grid.is-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.tracks-grid.is-cards .track-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 74px 10px 10px;
+  border-radius: 18px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-glass);
+  backdrop-filter: blur(var(--blur-panel));
+  -webkit-backdrop-filter: blur(var(--blur-panel));
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.25s ease;
+}
+
+.tracks-grid.is-cards .track-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+  background: var(--surface-glass-hover);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+}
+
+.tracks-grid.is-cards .track-card.is-active {
+  border-color: var(--border-accent);
+  background: var(--surface-card-active);
+  box-shadow: 0 0 0 1px var(--border-accent), 0 10px 28px var(--accent-glow);
+}
+
+.tracks-grid.is-cards .track-card-art {
+  width: 52px;
+  height: 52px;
+  flex-shrink: 0;
+}
+
+.tracks-grid.is-cards .track-card-meta {
+  flex: 1;
+}
+
+.tracks-grid.is-cards .track-subline {
+  display: block;
+  font-size: 0.76rem;
+}
+
+.tracks-grid.is-cards .track-col {
+  display: none;
+}
+
+.tracks-grid.is-cards .track-card-right {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.tracks-grid.is-cards .track-codec {
+  display: inline-block;
+}
+
+.tracks-grid.is-cards .track-actions {
+  right: 12px;
+}
+
+/* Changing tabs: the new view settles in, so the switch reads as one motion rather than a jump. */
+.view-body {
+  animation: view-in 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes view-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .view-body {
+    animation: none;
+  }
+}
+
+/* The shared ".tool-head { flex: 1 }" is for the Equalizer's header row; in Folders it would swell when the panels stretch to equal height. */
+.folders-panel > .tool-head {
+  flex: 0 0 auto;
 }

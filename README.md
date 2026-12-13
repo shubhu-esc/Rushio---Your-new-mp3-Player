@@ -110,6 +110,9 @@ How it works and what is stored:
 * **Previous** restarts the song if more than 3 seconds have played; otherwise it goes to the previous song.
 * **Restore.** The queue, current song, position, shuffle and repeat are saved (also when the window closes) and restored on the next start, paused, so nothing plays unexpectedly.
 * **Sleep timer** (Now Playing): 15/30/45/60 minutes, or *end of this track*.
+* **List or cards.** The Songs tab has a **List | Cards** switch next to Sort: a compact table, or larger glass cards with artwork and format. The choice is remembered.
+* **Sleep mode.** Click the red record in the bottom-left corner. The window becomes one turning record with the song name; the controls fade out after 3 seconds without mouse movement. **Esc** or **Wake up** returns. Music keeps playing throughout.
+* **Ask Valor.** The small tab under the wordmark opens a chat that understands player commands: *play &lt;song, artist or album&gt;*, *pause*, *resume*, *next*, *previous*, *what's playing*, *how many songs*, *shuffle on/off*, *leveling on/off*, *crossfade 2/4/6/off*, *sleep mode*, *help*. It is a simple offline command reader, not an AI: nothing you type leaves the PC.
 * **Windows media keys and the Windows media flyout** (System Media Transport Controls) show the title, artist, album and artwork, and support play/pause, next and previous. This was checked on Windows 11 by reading the session through the Windows media API.
 
 ### Folders and equalizer

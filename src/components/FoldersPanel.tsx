@@ -15,7 +15,7 @@ interface FoldersPanelProps {
 /** Import sources (folder names, "Individual imports", "YouTube"…), never full paths. */
 export function FoldersPanel({ folders, selected, onSelect }: FoldersPanelProps) {
   const total = folders.reduce((n, f) => n + f.count, 0);
-  const [open, toggle] = usePanelOpen('folders');
+  const [open, toggle] = usePanelOpen('top-tools');
   return (
     <section className={`folders-panel ${open ? 'is-open' : ''}`} aria-label="Folders">
       <button type="button" className="tool-head" aria-expanded={open} onClick={toggle}>

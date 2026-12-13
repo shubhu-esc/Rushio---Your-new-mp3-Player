@@ -23,11 +23,8 @@ export function VinylDisc({
       width={size}
       height={size}
       className={className}
-      style={
-        spinning
-          ? { animation: 'vinyl-spin 14s linear infinite' }
-          : undefined
-      }
+      // Always animated, only paused: stopping and starting never snaps the record back to 0°.
+      style={{ animation: 'vinyl-spin 14s linear infinite', animationPlayState: spinning ? 'running' : 'paused' }}
       aria-hidden="true"
     >
       <defs>

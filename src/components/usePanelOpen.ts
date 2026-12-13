@@ -1,16 +1,18 @@
-import { useState } from 'react';
+import { useSyncExternalStore } from 'react';
 
-/** Expanded/collapsed state of a side panel, remembered across launches. */
+const listeners = new Set<() => void>();
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => listeners.delete(l);
+};
+
+/** Expanded/collapsed state shared by every panel with the same id, remembered across launches. */
 export function usePanelOpen(id: string, initial = false): [boolean, () => void] {
   const key = `valor:panel:${id}`;
-  const [open, setOpen] = useState(() => {
-    const saved = localStorage.getItem(key);
-    return saved === null ? initial : saved === '1';
-  });
-  const toggle = () =>
-    setOpen((o) => {
-      localStorage.setItem(key, o ? '0' : '1');
-      return !o;
-    });
+  const open = useSyncExternalStore(subscribe, () => (localStorage.getItem(key) ?? (initial ? '1' : '0')) === '1');
+  const toggle = () => {
+    localStorage.setItem(key, open ? '0' : '1');
+    listeners.forEach((l) => l());
+  };
   return [open, toggle];
 }

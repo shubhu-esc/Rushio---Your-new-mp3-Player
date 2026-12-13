@@ -14,7 +14,7 @@ const fmt = (db: number) => `${db > 0 ? '+' : ''}${db} dB`;
 export function Equalizer({ audioRef }: EqualizerProps) {
   const [eq, setEq] = useState<EqSettings>(DEFAULT_EQ);
   const loaded = useRef(false);
-  const [open, toggle] = usePanelOpen('equalizer');
+  const [open, toggle] = usePanelOpen('top-tools');
 
   useEffect(() => {
     void getAppPreferences().then((p) => {

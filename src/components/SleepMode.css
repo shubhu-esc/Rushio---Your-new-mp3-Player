@@ -1,0 +1,193 @@
+/* Sleep mode: night sky, one turning record, everything else asleep. */
+.sleep-mode {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  grid-template-rows: 1fr auto auto auto;
+  justify-items: center;
+  align-items: center;
+  gap: 22px;
+  padding: 48px 24px 28px;
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(30, 54, 56, 0.55), transparent 62%),
+    rgba(3, 6, 8, 0.985);
+  backdrop-filter: blur(22px) saturate(0.8);
+  -webkit-backdrop-filter: blur(22px) saturate(0.8);
+  animation: sleep-in 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.sleep-mode.is-leaving {
+  animation: sleep-out 0.32s ease-in both;
+}
+
+.sleep-mode.is-resting {
+  cursor: none;
+}
+
+.sleep-record {
+  position: relative;
+  width: min(58vh, 62vw, 520px);
+  aspect-ratio: 1;
+  align-self: end;
+  animation: sleep-record-in 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.05s both;
+}
+
+.sleep-disc {
+  position: relative;
+  filter: drop-shadow(0 30px 60px rgba(0, 0, 0, 0.7));
+}
+
+/* A slow breathing halo behind the record, the only ambient motion on the screen. */
+.sleep-record-glow {
+  position: absolute;
+  inset: -8%;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--accent-glow, rgba(235, 90, 80, 0.35)) 0%, transparent 66%);
+  opacity: 0.55;
+  animation: sleep-breathe 7s ease-in-out infinite;
+}
+
+.sleep-info {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  max-width: min(560px, 90vw);
+  text-align: center;
+}
+
+.sleep-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.25rem, 2.4vw, 1.7rem);
+  font-weight: 650;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.sleep-artist {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--text-secondary);
+}
+
+.sleep-progress {
+  width: min(320px, 70vw);
+  height: 2px;
+  margin-top: 10px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.sleep-progress span {
+  display: block;
+  height: 100%;
+  background: var(--accent-bright);
+  transform-origin: left;
+  transition: transform 0.4s linear;
+}
+
+.sleep-controls {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.sleep-controls button,
+.sleep-wake {
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease, opacity 0.6s ease;
+}
+
+.sleep-controls button {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+
+.sleep-controls .sleep-play {
+  width: 58px;
+  height: 58px;
+  background: var(--accent-gradient);
+  color: var(--text-on-accent);
+  border-color: transparent;
+}
+
+.sleep-controls button:hover:not(:disabled),
+.sleep-wake:hover {
+  transform: translateY(-1px);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.sleep-controls button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.sleep-wake {
+  position: absolute;
+  top: 22px;
+  right: 24px;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+}
+
+.sleep-hint {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  transition: opacity 0.6s ease;
+}
+
+/* While the mouse rests, everything but the record and the song name fades away. */
+.sleep-mode.is-resting .sleep-controls button,
+.sleep-mode.is-resting .sleep-wake,
+.sleep-mode.is-resting .sleep-hint {
+  opacity: 0;
+}
+
+.sleep-mode :focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 3px;
+}
+
+@keyframes sleep-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes sleep-out {
+  to { opacity: 0; }
+}
+
+@keyframes sleep-record-in {
+  from { opacity: 0; transform: scale(0.9) translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes sleep-breathe {
+  0%, 100% { opacity: 0.35; transform: scale(0.96); }
+  50% { opacity: 0.6; transform: scale(1.02); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sleep-mode,
+  .sleep-record,
+  .sleep-record-glow {
+    animation: none;
+  }
+}
+.sleep-mode:focus { outline: none; }
