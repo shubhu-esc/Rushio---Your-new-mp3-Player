@@ -1747,12 +1747,17 @@ export function App() {
 
   const handleYouTubeDownload = async (url: string) => {
     const requestId = nextRequestId('yt');
+    const isPlaylist = /\/playlist\?/.test(url);
     setImportRequestId(requestId);
-    setImportProgress({ current: 0, total: 100, fileName: 'Starting download…', percentOnly: true });
+    setImportProgress(
+      isPlaylist
+        ? { current: 0, total: 0, fileName: 'Reading the YouTube playlist…' }
+        : { current: 0, total: 100, fileName: 'Starting download…', percentOnly: true },
+    );
     let summary: ImportResult;
     try {
       summary = await downloadFromYouTube(requestId, url, (p) =>
-        setImportProgress({ current: p.current, total: p.total, fileName: p.fileName, percentOnly: true }),
+        setImportProgress({ current: p.current, total: p.total, fileName: p.fileName, percentOnly: !isPlaylist }),
       );
     } catch (err) {
       summary = { imported: 0, duplicates: 0, unsupported: 0, failed: 1, cancelled: false, errors: [errText(err)] };
@@ -1766,6 +1771,15 @@ export function App() {
       setSelectedAlbumFilter(null);
       setSelectedArtistFilter(null);
       setSongFilter('recent-added');
+    }
+    const onlyError = summary.imported === 0 && summary.duplicates === 0 && summary.failed > 0;
+    if (isPlaylist && !onlyError) {
+      setStatusBanner({
+        tone: summary.failed > 0 ? 'error' : 'info',
+        message: `YouTube playlist: ${summarizeImport(summary).replace(/duplicates? skipped/, 'already in library')}`,
+        details: summary.errors.length > 0 ? summary.errors.slice(0, 8) : undefined,
+      });
+      return;
     }
     setStatusBanner(
       summary.cancelled
@@ -1827,8 +1841,8 @@ export function App() {
       initial: '',
       confirmLabel: 'Download',
       maxLength: 2000,
-      placeholder: 'https://www.youtube.com/watch?v=…',
-      hint: 'Paste a link to one video. Valor saves its audio as MP3 using yt-dlp and ffmpeg installed on this PC. Only download content you have the right to keep, such as your own uploads or Creative Commons music. Downloading may be against YouTube’s Terms of Service.',
+      placeholder: 'https://www.youtube.com/watch?v=… or …/playlist?list=…',
+      hint: 'Paste a link to one video, or a whole playlist (open the playlist and use Share → Copy link). Playlists download one song at a time; you can cancel at any time. Valor saves the audio as MP3 using yt-dlp and ffmpeg installed on this PC. Only download content you have the right to keep, such as your own uploads or Creative Commons music. Downloading may be against YouTube’s Terms of Service.',
       onSubmit: (url) => void handleYouTubeDownload(url),
     });
 
@@ -2921,7 +2935,7 @@ export function App() {
                   className="import-btn"
                   disabled={Boolean(importProgress)}
                   onClick={handleOpenYouTubeDialog}
-                  title="Download one YouTube video's audio as MP3 (needs yt-dlp and ffmpeg)"
+                  title="Download a YouTube video or a whole playlist as MP3 (needs yt-dlp and ffmpeg)"
                 >
                   From YouTube
                 </button>

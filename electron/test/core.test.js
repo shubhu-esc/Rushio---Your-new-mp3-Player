@@ -180,6 +180,22 @@ test('YouTube links: only single videos, rebuilt from the ID', () => {
   ]) assert.strictEqual(c(bad), null, bad);
 });
 
+test('YouTube playlists: link check and video list parsing', () => {
+  const { canonicalYouTubePlaylistUrl: c, parsePlaylistJson } = require('../dist/lib/youtube.js');
+  const want = 'https://www.youtube.com/playlist?list=PLabc_123-x';
+  for (const ok of ['https://www.youtube.com/playlist?list=PLabc_123-x', 'https://music.youtube.com/playlist?list=PLabc_123-x&si=z'])
+    assert.strictEqual(c(ok), want, ok);
+  for (const bad of ['https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1', 'https://evil.com/playlist?list=PL1', 'https://www.youtube.com/playlist?list=--exec', 'https://www.youtube.com/playlist'])
+    assert.strictEqual(c(bad), null, bad);
+  const list = parsePlaylistJson(JSON.stringify({ title: ' Road trip ', entries: [
+    { id: 'dQw4w9WgXcQ', title: 'Song A' },
+    { id: 'aaaaaaaaaaa', title: '[Private video]' },
+    { id: '--exec=calc', title: 'Bad' },
+    null,
+  ] }));
+  assert.deepStrictEqual(list, { name: 'Road trip', videos: [{ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: 'Song A' }] });
+});
+
 test('Spotify: links, embed parsing, YouTube search terms', () => {
   const sp = require('../dist/lib/spotify.js');
   const id = '37i9dQZF1DXcBWIGoYBM5M';

@@ -22,7 +22,7 @@ import { MIN_H, MIN_W, placeWindow } from './lib/windowPlacement';
 import { readAudioInfo } from './lib/audioInfo';
 import { localLyrics, onlineLyrics, type Lyrics } from './lib/lyrics';
 import { buildM3u, matchEntries, parseM3u } from './lib/m3u';
-import { canonicalYouTubeUrl, downloadAudio, findTool, INSTALL_HINT } from './lib/youtube';
+import { canonicalYouTubePlaylistUrl, canonicalYouTubeUrl, downloadAudio, findTool, INSTALL_HINT, listYouTubePlaylist } from './lib/youtube';
 import { fetchPlaylistViaApi, fetchSpotifyList, parseSpotifyLink, youtubeSearchFor, type SpotifyList } from './lib/spotify';
 import { apiGet, authorizeUrl, exchangeCode, isClientId, pkcePair, REDIRECT_PORT, REDIRECT_URI, refreshTokens, SpotifyApiError, waitForCallback, type Tokens } from './lib/spotifyAuth';
 import type { AppInfo, ImportResult, ListeningSegment, WallpaperInfo } from './lib/valor-api-types';
@@ -611,11 +611,15 @@ const downloads = new Map<string, AbortController>();
 handle('library:downloadYouTube', async (requestId, rawUrl) => {
   const id = str(requestId);
   const fail = (message: string): ImportResult => ({ imported: 0, duplicates: 0, unsupported: 0, failed: 1, cancelled: false, errors: [message] });
-  const url = typeof rawUrl === 'string' && rawUrl.length <= 2000 ? canonicalYouTubeUrl(rawUrl) : null;
-  if (!url) return fail('That is not a YouTube video link. Paste a link like https://www.youtube.com/watch?v=… or https://youtu.be/…');
+  const raw = typeof rawUrl === 'string' && rawUrl.length <= 2000 ? rawUrl : '';
+  const playlistUrl = canonicalYouTubePlaylistUrl(raw);
+  const url = canonicalYouTubeUrl(raw);
+  if (!url && !playlistUrl) return fail('That is not a YouTube video or playlist link. Paste a link like https://www.youtube.com/watch?v=… or https://www.youtube.com/playlist?list=…');
   const ytDlp = findTool('yt-dlp');
   const ffmpeg = findTool('ffmpeg');
   if (!ytDlp || !ffmpeg) return fail(`YouTube download needs ${!ytDlp ? 'yt-dlp' : ''}${!ytDlp && !ffmpeg ? ' and ' : ''}${!ffmpeg ? 'ffmpeg' : ''}, which Valor does not include. ${INSTALL_HINT}`);
+  if (playlistUrl) return downloadYouTubePlaylist(id, playlistUrl, ytDlp, ffmpeg);
+  if (!url) return fail('That is not a YouTube video link.');
   const destDir = path.join(musicDir(), 'YouTube');
   try {
     await ensureWritable(destDir);
@@ -656,6 +660,61 @@ handle('library:downloadYouTube', async (requestId, rawUrl) => {
   }
   return result;
 });
+
+/** Whole playlist: list the videos, then download each one in turn (like Spotify lists). */
+async function downloadYouTubePlaylist(id: string, url: string, ytDlp: string, ffmpeg: string): Promise<ImportResult> {
+  const controller = new AbortController();
+  downloads.set(id, controller);
+  const result: ImportResult = { imported: 0, duplicates: 0, unsupported: 0, failed: 0, cancelled: false, errors: [] };
+  const tmp = path.join(dataDir, 'downloads', crypto.randomUUID());
+  try {
+    progress(id, 0, 0, 'Reading the YouTube playlist…');
+    const list = await listYouTubePlaylist(ytDlp, url, controller.signal);
+    if (list.videos.length === 0) throw new Error('That YouTube playlist has no videos Valor can download (it may be private or empty).');
+    const destDir = path.join(musicDir(), 'YouTube', safeName(list.name));
+    await ensureWritable(destDir);
+    await fs.promises.mkdir(tmp, { recursive: true });
+    const jsRuntime = findTool('node');
+    for (let i = 0; i < list.videos.length; i += 1) {
+      if (controller.signal.aborted) break;
+      const v = list.videos[i];
+      progress(id, i + 1, list.videos.length, v.title);
+      const dir = path.join(tmp, String(i));
+      try {
+        await fs.promises.mkdir(dir, { recursive: true });
+        const file = await downloadAudio({
+          url: v.url,
+          outDir: dir,
+          ytDlp,
+          ffmpeg,
+          jsRuntime,
+          signal: controller.signal,
+          onProgress: (pct) => progress(id, i + 1, list.videos.length, `${v.title} · ${Math.round(pct)}%`),
+        });
+        countOutcome(result, await ingestAudio(file, destDir, coverCacheDir, { group: `YouTube · ${list.name}` }));
+      } catch (err) {
+        if (controller.signal.aborted) break;
+        result.failed += 1;
+        result.errors.push(`${v.title}: ${(err as Error).message}`);
+      } finally {
+        await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+    result.cancelled = controller.signal.aborted;
+  } catch (err) {
+    if (controller.signal.aborted) result.cancelled = true;
+    else {
+      result.failed += 1;
+      const e = err as NodeJS.ErrnoException;
+      result.errors.push(e.code === 'ENOENT' ? `yt-dlp could not be started. ${INSTALL_HINT}` : e.message);
+    }
+  } finally {
+    downloads.delete(id);
+    cancelled.delete(id);
+    await fs.promises.rm(tmp, { recursive: true, force: true }).catch(() => {});
+  }
+  return result;
+}
 
 /* ------------------------------------------- optional Spotify sign-in (PKCE) */
 

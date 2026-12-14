@@ -33,6 +33,63 @@ export function canonicalYouTubeUrl(input: string): string | null {
   return id && ID.test(id) ? `https://www.youtube.com/watch?v=${id}` : null;
 }
 
+/** Returns the canonical playlist URL for a youtube.com/playlist?list=… link, or null. */
+export function canonicalYouTubePlaylistUrl(input: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(input.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  if (!HOSTS.has(url.hostname.toLowerCase()) || url.pathname !== '/playlist') return null;
+  const list = url.searchParams.get('list');
+  return list && /^[A-Za-z0-9][A-Za-z0-9_-]{1,63}$/.test(list) ? `https://www.youtube.com/playlist?list=${list}` : null;
+}
+
+export interface YouTubePlaylist {
+  name: string;
+  videos: { url: string; title: string }[];
+}
+
+/** Reads a playlist's name and video list (no downloads) with yt-dlp. */
+export function listYouTubePlaylist(ytDlp: string, url: string, signal: AbortSignal): Promise<YouTubePlaylist> {
+  return new Promise((resolve, reject) => {
+    const args = ['--ignore-config', '--flat-playlist', '-J', '--force-ipv4', '--socket-timeout', '30', '--', url];
+    const child = spawn(ytDlp, args, { windowsHide: true });
+    const onAbort = () => {
+      if (child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    let out = '';
+    let err = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => (out += chunk));
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => (err += chunk));
+    child.on('error', (e) => reject(e));
+    child.on('close', (code) => {
+      signal.removeEventListener('abort', onAbort);
+      if (signal.aborted) return reject(new Error('cancelled'));
+      if (code !== 0) return reject(new Error(err.split(/\r?\n/).filter((l) => /ERROR/i.test(l)).pop()?.trim() || `yt-dlp exited with code ${code}`));
+      try {
+        resolve(parsePlaylistJson(out));
+      } catch {
+        reject(new Error('yt-dlp returned an unreadable playlist.'));
+      }
+    });
+  });
+}
+
+/** Keeps only entries with a valid video ID; private and deleted videos have none. */
+export function parsePlaylistJson(json: string): YouTubePlaylist {
+  const data = JSON.parse(json) as { title?: unknown; entries?: { id?: unknown; title?: unknown }[] };
+  const videos = (Array.isArray(data.entries) ? data.entries : [])
+    .filter((e) => typeof e?.id === 'string' && ID.test(e.id) && e.title !== '[Private video]' && e.title !== '[Deleted video]')
+    .map((e) => ({ url: `https://www.youtube.com/watch?v=${e.id as string}`, title: typeof e.title === 'string' ? e.title : (e.id as string) }));
+  return { name: typeof data.title === 'string' && data.title.trim() ? data.title.trim() : 'YouTube playlist', videos };
+}
+
 /** Finds an executable on PATH or in winget's folders (a running app's PATH may predate the install). */
 export function findTool(name: string): string | null {
   const winget = path.join(process.env.LOCALAPPDATA ?? '', 'Microsoft', 'WinGet');
