@@ -1,4 +1,4 @@
-import { protocol } from 'electron';
+import { net, protocol } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -13,6 +13,9 @@ import { getAlbumArtPath, getTrackPaths, getWallpaperRow } from './db';
  *   valor://cover/<trackId>   cached cover art of a track
  *   valor://wallpaper/<ver>   the active wallpaper (supports Range for video)
  *   valor://album-art/<key>   a user-chosen album artwork override
+ *   valor://radio/<url>       a live internet radio stream, relayed (file:// pages may not load anything remote)
+ *   valor://radio-art/<url>   a station logo (images only)
+ *   valor://radio-api/json/stations/search?...  the radio-browser.info directory (fixed hosts)
  */
 
 const MIME: Record<string, string> = {
@@ -76,10 +79,77 @@ async function serveFile(filePath: string, rangeHeader: string | null): Promise<
   });
 }
 
+const PRIVATE_HOST = /^(localhost|.*\.local|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|0\.0\.0\.0|\[.*\])$/i;
+
+/** Only public http(s) hosts: the relay must not become a way to probe the local network. */
+export function isRelayableStreamUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && !PRIVATE_HOST.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Audio only: the relay must not let the page read arbitrary cross-origin pages. */
+export const isAudioContentType = (type: string | null) =>
+  /^(audio\/|application\/(ogg|octet-stream)|video\/mp2t)/i.test((type ?? '').trim());
+
+const isImageContentType = (type: string | null) => /^image\//i.test((type ?? '').trim());
+const RADIO_DIRECTORY = ['https://all.api.radio-browser.info', 'https://de1.api.radio-browser.info', 'https://fi1.api.radio-browser.info'];
+
+async function relayDirectory(url: URL): Promise<Response> {
+  if (url.pathname !== '/json/stations/search') return new Response('Not found', { status: 404 });
+  for (const base of RADIO_DIRECTORY) {
+    try {
+      const res = await net.fetch(`${base}${url.pathname}${url.search}`);
+      if (res.ok && /json/i.test(res.headers.get('content-type') ?? '')) {
+        return new Response(await res.text(), { status: 200, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } });
+      }
+    } catch {
+      // try the next mirror
+    }
+  }
+  return new Response('Directory unavailable', { status: 502 });
+}
+
+async function relayRadio(target: string, allowType: (type: string | null) => boolean): Promise<Response> {
+  if (!isRelayableStreamUrl(target)) return new Response('Not found', { status: 404 });
+  const upstream = new AbortController();
+  const res = await net.fetch(target, { signal: upstream.signal, headers: { 'Icy-MetaData': '0' } });
+  const type = res.headers.get('content-type');
+  if (!res.ok || !res.body || !allowType(type)) {
+    upstream.abort();
+    return new Response('Unsupported content', { status: 502 });
+  }
+  const reader = res.body.getReader();
+  // A live stream never ends: when the player lets go, stop downloading too.
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) controller.close();
+        else controller.enqueue(value);
+      } catch (err) {
+        controller.error(err);
+      }
+    },
+    cancel() {
+      upstream.abort();
+    },
+  });
+  return new Response(body, { status: 200, headers: { 'Content-Type': type!, 'Cache-Control': 'no-store' } });
+}
+
 export function handleValorProtocol(): void {
   protocol.handle('valor', async (request) => {
     try {
-      const filePath = resolve(new URL(request.url));
+      const url = new URL(request.url);
+      const target = () => decodeURIComponent(url.pathname.replace(/^\//, ''));
+      if (url.hostname === 'radio') return await relayRadio(target(), isAudioContentType);
+      if (url.hostname === 'radio-art') return await relayRadio(target(), isImageContentType);
+      if (url.hostname === 'radio-api') return await relayDirectory(url);
+      const filePath = resolve(url);
       if (!filePath || !path.isAbsolute(filePath)) return new Response('Not found', { status: 404 });
       return await serveFile(filePath, request.headers.get('Range'));
     } catch {

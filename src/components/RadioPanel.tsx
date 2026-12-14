@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FEATURED, SHELVES, fetchShelf, searchStations, type Shelf, type Station } from '../radio/stations';
+import { FEATURED, SHELVES, fetchShelf, relayUrl, searchStations, type Shelf, type Station } from '../radio/stations';
 import { VinylDisc } from './VinylDisc';
 import { CloseIcon, HeartIcon, PauseIcon, PlayIcon, SearchIcon } from './Icons';
 import './NowPlaying.css';
@@ -40,7 +40,7 @@ function hue(name: string) {
 function StationArt({ station }: { station: Station }) {
   const [broken, setBroken] = useState(false);
   if (station.favicon && !broken) {
-    return <img className="fm-art-img" src={station.favicon} alt="" loading="lazy" onError={() => setBroken(true)} />;
+    return <img className="fm-art-img" src={relayUrl('radio-art', station.favicon)} alt="" loading="lazy" onError={() => setBroken(true)} />;
   }
   const initials = station.name.replace(/[^\p{L}\p{N} ]/gu, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
   const h = hue(station.name);
@@ -194,7 +194,7 @@ export function RadioPanel(props: RadioPanelProps) {
           <p className="fm-tagline">Live stations from around the world.</p>
 
           <div className={`fm-vinyl ${live ? 'is-live' : ''}`}>
-            <VinylDisc spinning={live} coverUrl={station?.favicon} variant="rings" size="100%" />
+            <VinylDisc spinning={live} coverUrl={station?.favicon && relayUrl('radio-art', station.favicon)} variant="rings" size="100%" />
             {station && !station.favicon && (
               <span className="fm-vinyl-label">
                 <StationArt station={station} />

@@ -58,7 +58,14 @@ export const SHELVES: Shelf[] = [
   { id: 'news', title: 'News & talk', query: { tag: 'news' } },
 ];
 
-const MIRRORS = ['https://all.api.radio-browser.info', 'https://de1.api.radio-browser.info', 'https://fi1.api.radio-browser.info'];
+// The desktop page is file://, which may not load anything remote: there the app relays through valor://.
+const inDesktop = typeof window !== 'undefined' && 'valorAPI' in window;
+const MIRRORS = inDesktop
+  ? ['valor://radio-api']
+  : ['https://all.api.radio-browser.info', 'https://de1.api.radio-browser.info', 'https://fi1.api.radio-browser.info'];
+
+/** Where to load a station's audio or logo from in this environment. */
+export const relayUrl = (kind: 'radio' | 'radio-art', url: string) => (inDesktop ? `valor://${kind}/${encodeURIComponent(url)}` : url);
 const isWebUrl = (v: unknown): v is string => typeof v === 'string' && /^https?:\/\/\S+$/i.test(v);
 
 /** Directory rows → playable stations: drops HLS (the audio element can't play it), bad URLs and same-name duplicates. */

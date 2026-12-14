@@ -439,3 +439,18 @@ test('lyrics: USLT in MP3, .lrc side file, search terms for the lyrics site', as
   assert.deepStrictEqual(lyricsQuery('Smack That', 'Akon/ Eminem'), { title: 'Smack That', artist: 'Akon' });
   assert.deepStrictEqual(lyricsQuery('Adele - Skyfall', 'Unknown Artist'), { title: 'Skyfall', artist: 'Adele' });
 });
+
+test('radio relay: public http(s) audio only', () => {
+  const { isRelayableStreamUrl, isAudioContentType } = require('../dist/lib/protocol.js');
+  assert.ok(isRelayableStreamUrl('http://kathy.torontocast.com:3330/stream/1/'));
+  assert.ok(isRelayableStreamUrl('https://ice4.somafm.com/groovesalad-128-mp3'));
+  for (const bad of ['file:///C:/x.mp3', 'http://localhost:8080/', 'http://127.0.0.1/', 'http://192.168.1.10/', 'http://10.0.0.2/', 'http://172.20.0.1/', 'http://[::1]/', 'http://printer.local/', 'nonsense']) {
+    assert.ok(!isRelayableStreamUrl(bad), bad);
+  }
+  assert.ok(isAudioContentType('audio/mpeg'));
+  assert.ok(isAudioContentType('audio/aacp'));
+  assert.ok(isAudioContentType('application/ogg'));
+  assert.ok(!isAudioContentType('text/html; charset=utf-8'));
+  assert.ok(!isAudioContentType('application/json'));
+  assert.ok(!isAudioContentType(null));
+});

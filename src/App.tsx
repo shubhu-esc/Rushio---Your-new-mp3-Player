@@ -29,7 +29,7 @@ import {
 import { VinylDisc } from './components/VinylDisc';
 import { NameDialog, NowPlaying, type SleepTimer } from './components/NowPlaying';
 import { RadioPanel, type RadioState } from './components/RadioPanel';
-import { loadFavoriteStations, saveFavoriteStations, type Station } from './radio/stations';
+import { loadFavoriteStations, relayUrl, saveFavoriteStations, type Station } from './radio/stations';
 import {
   addToQueue,
   clearUpcoming,
@@ -1139,6 +1139,8 @@ export function App() {
     if (isPlaying && radioRef.current && !radioRef.current.paused) radioRef.current.pause();
   }, [isPlaying]);
 
+  const radioSrc = (station: Station) => relayUrl('radio', station.url);
+
   const stopRadio = () => {
     const radio = radioRef.current;
     setRadioState('idle');
@@ -1158,9 +1160,10 @@ export function App() {
     if (isPlaying) audioRef.current?.pause();
     setRadioStation(station);
     setRadioState('loading');
-    radio.src = station.url;
+    const src = radioSrc(station);
+    radio.src = src;
     radio.volume = volume;
-    radio.play().catch(() => radio.getAttribute('src') === station.url && setRadioState('error'));
+    radio.play().catch(() => radio.getAttribute('src') === src && setRadioState('error'));
   };
 
   const handleToggleRadio = () => {
@@ -1172,7 +1175,7 @@ export function App() {
     }
     if (isPlaying) audioRef.current?.pause();
     // Resume at the live edge, not where the buffer stopped.
-    radio.src = radioStation.url;
+    radio.src = radioSrc(radioStation);
     setRadioState('loading');
     radio.play().catch(() => setRadioState('error'));
   };
