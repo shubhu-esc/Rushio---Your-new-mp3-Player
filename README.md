@@ -1,6 +1,17 @@
-# Valor
+# Rushio
 
-A personal, local-only music player for Windows 11. Valor is built with Electron, React, TypeScript and Vite. It runs from a single portable `.exe` with no installer, and your music never leaves your PC.
+**Rushio is a local-first music player for Windows.** Your music lives on your PC, not in someone's cloud: import files and folders, or pull songs in from YouTube and Spotify links, and Rushio keeps one tidy, de-duplicated library you own.
+
+* **Play your way:** queue, shuffle and repeat, a spinning vinyl Now Playing view, synced lyrics, a 6-band equalizer, crossfade and volume leveling, and a sleep timer.
+* **Add music from anywhere:** drag and drop, Import Folder, or paste a YouTube video, YouTube playlist, or Spotify song, album or playlist link. Each song is saved as an MP3 with its title, artist and cover art.
+* **rushio.fm:** live radio from around the world, from Japanese jazz to Bollywood to the news, built right in.
+* **Made for you:** personalized mixes, favorites, playlists (M3U8 import and export) and a listening dashboard of what you actually play.
+* **Make it yours:** themes, a video wallpaper, or your own image or video.
+* **Private by design:** no account and no tracking. It only goes online for the features you use (downloads, lyrics, radio).
+
+Built with Electron, React, TypeScript and Vite. It runs from a single portable `.exe` with no installer.
+
+> Rushio's internal name is **Valor**: the `.exe`, window title and data folders (`%APPDATA%\Valor`, `Music\Valor`) still use it, and the rest of this README does too.
 
 ## Download (just want to use it)
 
