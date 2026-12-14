@@ -1,8 +1,22 @@
 # Valor
 
-A personal, local-only music player for Windows 11. Valor is built with Electron, React, TypeScript and Vite. It runs from a single portable `.exe` with no installer and no internet connection.
+A personal, local-only music player for Windows 11. Valor is built with Electron, React, TypeScript and Vite. It runs from a single portable `.exe` with no installer, and your music never leaves your PC.
 
-## Quick start
+## Download (just want to use it)
+
+1. Open the **[latest release](../../releases/latest)** and download `Valor-<version>-portable.exe`.
+2. Double-click it. There is nothing to install, and nothing else is needed: YouTube and Spotify downloads work out of the box because yt-dlp and FFmpeg are included.
+3. Windows may say "Windows protected your PC", because the file is not code-signed. Click **More info → Run anyway**.
+
+Requires 64-bit Windows 10 or 11. The file is large (about 600 MB) because it carries the browser engine, yt-dlp and FFmpeg.
+
+## For developers
+
+Requires Node.js 24 and npm. For `npm run dist:portable`, yt-dlp and FFmpeg must be installed (`winget install yt-dlp.yt-dlp Gyan.FFmpeg`) or already placed in `vendor\bin\`: the build copies them into the app (see `scripts/vendor-tools.mjs`). `vendor/` is never committed.
+
+**Publishing a release:** push a tag such as `v1.0.1`. The *Release* workflow (`.github/workflows/release.yml`) runs the tests, downloads the current yt-dlp and an FFmpeg GPL build, builds the portable `.exe` with that version number, and attaches it to a GitHub Release. The *CI* workflow tests, lints and builds every push and pull request.
+
+### Quick start
 
 | What | Command |
 | --- | --- |
@@ -55,14 +69,7 @@ Full audio, video and wallpaper files are never stored in the database or in Ind
 
 **FROM YOUTUBE** (next to Import Folder) saves the audio of one YouTube video as an MP3 and adds it to your library, in the media folder under `Music\YouTube\`.
 
-* Valor does not include a downloader. It uses **yt-dlp** and **ffmpeg** installed on your PC. Install them once, then restart Valor:
-
-  ```powershell
-  winget install yt-dlp.yt-dlp
-  winget install Gyan.FFmpeg
-  ```
-
-  Valor looks for them on `PATH` and in winget's `%LOCALAPPDATA%\Microsoft\WinGet` folders, so a restart is not needed after installing. If Node.js is installed, Valor lets yt-dlp use it for YouTube's JavaScript checks. Without it, audio still downloads, but some formats may be missing. Downloads use IPv4 with a 30-second network timeout, because some networks' IPv6 routes to YouTube make yt-dlp hang. If they are missing, Valor says so and downloads nothing. Keep yt-dlp current (`winget upgrade yt-dlp.yt-dlp`), because YouTube changes often break older versions.
+* The portable `.exe` includes **yt-dlp** and **ffmpeg** (in `resources\bin`, with their licences in `resources\licenses`), so nothing needs installing. When running from source without them in `vendor\bin`, Valor falls back to copies on `PATH` or in winget's `%LOCALAPPDATA%\Microsoft\WinGet` folders. For YouTube's JavaScript checks yt-dlp runs Valor's own executable as its Node.js runtime, so Node.js does not need to be installed. Downloads use IPv4 with a 30-second network timeout, because some networks' IPv6 routes to YouTube make yt-dlp hang. If they are missing, Valor says so and downloads nothing. YouTube changes often break older yt-dlp versions; when downloads start failing, get the newest Valor release (each release bundles the current yt-dlp).
 * Only single-video links are accepted: `youtube.com/watch?v=…`, `youtu.be/…`, `/shorts/…`, and `m.` and `music.` links. Valor rebuilds a clean link from the video ID, so playlist parameters and anything else in the pasted text are dropped. yt-dlp is started directly, never through a shell, with your yt-dlp config files ignored.
 * The download goes to a private temporary folder, which is deleted afterwards. The MP3 then goes through the normal import: duplicate check, metadata and cover art (the video thumbnail is embedded).
 * Progress is shown in the import bar, and **Cancel** stops yt-dlp and ffmpeg.
@@ -100,7 +107,7 @@ How it works and what is stored:
 **Settings → Choose Wallpaper** accepts an image (JPG, PNG, WebP, GIF, AVIF, BMP) or a video (MP4, M4V, WebM, OGV, MOV). The file is copied into `Wallpapers\`. Videos play muted and loop.
 
 * **Still-background mode** pauses video and follows Windows' reduced-motion setting.
-* **Restore Default** brings back the koi pond. Your copied wallpaper stays in the folder.
+* **Restore Default** brings back the built-in video wallpaper. Your copied wallpaper stays in the folder.
 * If the wallpaper copy goes missing or cannot be decoded, Valor shows the default pond and explains why.
 
 ## Playing music
@@ -222,6 +229,7 @@ src/storage/storageService.ts  the only place the UI touches storage
 ## Known limitations
 
 * The `.exe` is unsigned (see above), so Windows SmartScreen warns on first run.
+* The bundled yt-dlp ages: YouTube downloads may break until a newer Valor release ships a newer yt-dlp.
 * The portable `.exe` unpacks itself to `%TEMP%` on every start (that is how electron-builder's portable target works). The archive is stored uncompressed so this takes about 1 s instead of about 6 s; the cost is a larger file (about 326 MB instead of about 116 MB). Measured on a 4-track library: window shown at about 1.6 s, library ready at about 1.8 s (warm). With 3,000 tracks: about 2.1 s and 2.9 s.
 * Long song lists render 200 rows at a time and add more as you scroll.
 * sql.js keeps the database in memory and rewrites the whole file on each change. This is fine for personal libraries of tens of thousands of tracks.

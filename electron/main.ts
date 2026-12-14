@@ -619,7 +619,7 @@ handle('library:downloadYouTube', async (requestId, rawUrl) => {
   if (!url && !playlistUrl) return fail('That is not a YouTube video or playlist link. Paste a link like https://www.youtube.com/watch?v=… or https://www.youtube.com/playlist?list=…');
   const ytDlp = findTool('yt-dlp');
   const ffmpeg = findTool('ffmpeg');
-  if (!ytDlp || !ffmpeg) return fail(`YouTube download needs ${!ytDlp ? 'yt-dlp' : ''}${!ytDlp && !ffmpeg ? ' and ' : ''}${!ffmpeg ? 'ffmpeg' : ''}, which Valor does not include. ${INSTALL_HINT}`);
+  if (!ytDlp || !ffmpeg) return fail(`YouTube download needs ${!ytDlp ? 'yt-dlp' : ''}${!ytDlp && !ffmpeg ? ' and ' : ''}${!ffmpeg ? 'ffmpeg' : ''}, which were not found next to Valor or on this PC. ${INSTALL_HINT}`);
   if (playlistUrl) return downloadYouTubePlaylist(id, playlistUrl, ytDlp, ffmpeg);
   if (!url) return fail('That is not a YouTube video link.');
   const destDir = path.join(musicDir(), 'YouTube');
@@ -642,7 +642,7 @@ handle('library:downloadYouTube', async (requestId, rawUrl) => {
       outDir: tmp,
       ytDlp,
       ffmpeg,
-      jsRuntime: findTool('node'),
+      jsRuntime: process.execPath, // Valor's own Electron, run as Node (ELECTRON_RUN_AS_NODE)
       signal: controller.signal,
       onProgress: (pct, title) => progress(id, Math.round(pct), 100, title),
     });
@@ -677,7 +677,7 @@ async function downloadYouTubePlaylist(id: string, url: string, ytDlp: string, f
     const destDir = path.join(musicDir(), 'YouTube', safeName(list.name));
     await ensureWritable(destDir);
     await fs.promises.mkdir(tmp, { recursive: true });
-    const jsRuntime = findTool('node');
+    const jsRuntime = process.execPath; // Valor's own Electron, run as Node
     for (let i = 0; i < list.videos.length; i += 1) {
       if (controller.signal.aborted) break;
       const v = list.videos[i];
@@ -831,7 +831,7 @@ handle('library:downloadSpotify', async (requestId, rawLink) => {
   if (!link) return fail('That is not a Spotify song, album or playlist link. Use Share → Copy link in Spotify.');
   const ytDlp = findTool('yt-dlp');
   const ffmpeg = findTool('ffmpeg');
-  if (!ytDlp || !ffmpeg) return fail(`Spotify download needs ${!ytDlp ? 'yt-dlp' : ''}${!ytDlp && !ffmpeg ? ' and ' : ''}${!ffmpeg ? 'ffmpeg' : ''}, which Valor does not include. ${INSTALL_HINT}`);
+  if (!ytDlp || !ffmpeg) return fail(`Spotify download needs ${!ytDlp ? 'yt-dlp' : ''}${!ytDlp && !ffmpeg ? ' and ' : ''}${!ffmpeg ? 'ffmpeg' : ''}, which were not found next to Valor or on this PC. ${INSTALL_HINT}`);
 
   const controller = new AbortController();
   downloads.set(id, controller);
@@ -848,7 +848,7 @@ handle('library:downloadSpotify', async (requestId, rawLink) => {
     const destDir = path.join(musicDir(), 'Spotify', link.kind === 'track' ? '' : safeName(list.name));
     await ensureWritable(destDir);
     await fs.promises.mkdir(tmp, { recursive: true });
-    const jsRuntime = findTool('node');
+    const jsRuntime = process.execPath; // Valor's own Electron, run as Node
 
     for (let i = 0; i < list.tracks.length; i += 1) {
       if (controller.signal.aborted) break;

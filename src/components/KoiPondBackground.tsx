@@ -1,5 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import defaultWallpaperUrl from '../assets/default-wallpaper.mp4';
 import './KoiPondBackground.css';
+
+/** Shown when no wallpaper is chosen. The animated koi pond is only the fallback if it cannot play. */
+const DEFAULT_WALLPAPER: ActiveWallpaper = { url: defaultWallpaperUrl, kind: 'video', fileName: 'Default wallpaper' };
 
 export interface ActiveWallpaper {
   url: string;
@@ -39,10 +43,14 @@ interface Ripple {
 export function KoiPondBackground({
   stillBackground,
   themeId,
-  customWallpaper,
+  customWallpaper: chosenWallpaper,
   wallpaperNonce,
   onWallpaperError,
 }: KoiPondBackgroundProps) {
+  const [defaultFailed, setDefaultFailed] = useState(false);
+  const isDefault = !chosenWallpaper;
+  const customWallpaper = chosenWallpaper ?? (defaultFailed ? null : DEFAULT_WALLPAPER);
+  const reportError = (message: string) => (isDefault ? setDefaultFailed(true) : onWallpaperError(message));
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -310,8 +318,8 @@ export function KoiPondBackground({
             loop
             playsInline
             onError={() =>
-              onWallpaperError(
-                `Saved video wallpaper "${customWallpaper.fileName}" could not be played. Restored default koi pond.`,
+              reportError(
+                `Saved video wallpaper "${customWallpaper.fileName}" could not be played. Restored the default wallpaper.`,
               )
             }
           />
@@ -322,8 +330,8 @@ export function KoiPondBackground({
             src={`${customWallpaper.url}?v=${wallpaperNonce}`}
             alt=""
             onError={() =>
-              onWallpaperError(
-                `Saved image wallpaper "${customWallpaper.fileName}" could not be loaded. Restored default koi pond.`,
+              reportError(
+                `Saved image wallpaper "${customWallpaper.fileName}" could not be loaded. Restored the default wallpaper.`,
               )
             }
           />

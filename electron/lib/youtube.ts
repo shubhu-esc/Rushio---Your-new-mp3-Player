@@ -102,8 +102,18 @@ export function parsePlaylistJson(json: string): YouTubePlaylist {
   return { name: typeof data.title === 'string' && data.title.trim() ? data.title.trim() : 'YouTube playlist', videos };
 }
 
-/** Finds an executable on PATH or in winget's folders (a running app's PATH may predate the install). */
+/** The copies shipped with Valor: resources\bin when packaged, vendor\bin in development. */
+const BUNDLED_DIRS = [
+  ...(process.resourcesPath ? [path.join(process.resourcesPath, 'bin')] : []),
+  path.join(__dirname, '..', '..', '..', 'vendor', 'bin'),
+];
+
+/** Finds an executable: Valor's bundled copy first, then PATH or winget's folders (a running app's PATH may predate the install). */
 export function findTool(name: string): string | null {
+  for (const dir of BUNDLED_DIRS) {
+    const file = path.join(dir, `${name}.exe`);
+    if (fs.existsSync(file)) return file;
+  }
   const winget = path.join(process.env.LOCALAPPDATA ?? '', 'Microsoft', 'WinGet');
   const packages = path.join(winget, 'Packages');
   const packageDirs: string[] = [];
@@ -136,7 +146,7 @@ export interface DownloadOptions {
   outDir: string;
   ytDlp: string;
   ffmpeg: string;
-  /** Optional Node.js for YouTube's JS challenges; without it some formats may be missing. */
+  /** Node.js for YouTube's JS challenges (Valor passes its own Electron executable); without it some formats may be missing. */
   jsRuntime?: string | null;
   signal: AbortSignal;
   onProgress: (percent: number, title: string) => void;
@@ -180,7 +190,8 @@ export function downloadAudio(opts: DownloadOptions): Promise<string> {
       opts.url,
     ];
     // UTF-8 output: otherwise Windows' console code page mangles titles and file paths (e.g. "｜", Hindi).
-    const child = spawn(opts.ytDlp, args, { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+    // ELECTRON_RUN_AS_NODE lets yt-dlp use Valor's own executable as its Node.js runtime (see jsRuntime).
+    const child = spawn(opts.ytDlp, args, { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', ELECTRON_RUN_AS_NODE: '1' } });
     let title = 'YouTube audio';
     let file: string | null = null;
     const errors: string[] = [];

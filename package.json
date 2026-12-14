@@ -15,7 +15,8 @@
     "lint": "oxlint",
     "test": "tsc -p electron/tsconfig.json && node --test electron/test/core.test.js src/player/queue.test.ts src/assistant/intent.test.ts src/library/language.test.ts src/library/mixes.test.ts src/radio/stations.test.ts src/audio/lrc.test.ts",
     "preview": "vite preview",
-    "dist:portable": "npm run build && electron-builder --win portable --x64 --publish never"
+    "dist:portable": "npm run build && npm run vendor:tools && electron-builder --win portable --x64 --publish never",
+    "vendor:tools": "node scripts/vendor-tools.mjs"
   },
   "dependencies": {
     "sql.js": "^1.17.0"
@@ -65,7 +66,17 @@
     "electronLanguages": [
       "en-US"
     ],
-    "compression": "store"
+    "compression": "store",
+    "extraResources": [
+      {
+        "from": "vendor",
+        "to": ".",
+        "filter": [
+          "bin/*.exe",
+          "licenses/*"
+        ]
+      }
+    ]
   },
   "author": "Valor"
 }

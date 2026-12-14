@@ -30,3 +30,6 @@ electron/dist
 
 # Local Claude Code settings
 .claude/settings.local.json
+
+# Bundled yt-dlp / ffmpeg (copied or downloaded at build time, never committed)
+vendor/
