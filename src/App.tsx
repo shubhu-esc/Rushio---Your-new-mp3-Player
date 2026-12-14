@@ -133,6 +133,7 @@ import { ChatHelper } from './components/ChatHelper';
 import { matchTracks, parseIntent } from './assistant/intent';
 import { detectLanguage, LANGUAGES, type SongLanguage } from './library/language';
 import { loadLanguageOverrides, setTrackLanguage, useLanguageOverrides } from './library/languagePrefs';
+import { buildMixes } from './library/mixes';
 import { levelDb, setTrackLevel } from './audio/equalizer';
 import { cancelCrossfade, fadeInMain, startTail } from './audio/crossfade';
 import { getPlayback, loadPlayback, setPlayback, usePlayback } from './audio/playbackPrefs';
@@ -901,6 +902,11 @@ export function App() {
     if (sortKey === 'added') sorted.sort((a, b) => b.addedAt - a.addedAt);
     return sorted;
   }, [filteredTracks, songFilter, sortKey]);
+
+  const homeMixes = useMemo(
+    () => buildMixes(filteredTracks, (id) => trackLanguage.get(id), listeningStats?.topTracks.map((t) => t.trackId) ?? []),
+    [filteredTracks, trackLanguage, listeningStats],
+  );
 
   const activePlaylist = playlists.find((pl) => pl.id === activePlaylistId) ?? null;
   const trackById = useMemo(() => new Map(libraryTracks.map((t) => [t.id, t])), [libraryTracks]);
@@ -2986,33 +2992,70 @@ export function App() {
               {activeNav === 'home' && (
                 <div className="home-view-stack">
                   {isElectronApp && <ListeningDashboard stats={listeningStats} />}
-                  <div className="home-subgrid">
-                    {filteredAlbums.map((album) => (
-                      <button
-                        key={album.id}
-                        type="button"
-                        className="album-card"
-                        onClick={() => handleOpenAlbum(album)}
-                      >
-                        <CoverArt
-                          variant={album.artworkVariant}
-                          accentHex={album.accentHex}
-                          coverUrl={album.coverUrl}
-                          alt={`${album.title} cover`}
-                          size={64}
-                        />
-                        <div className="album-card-info">
-                          <strong>{album.title}</strong>
-                          <span>
-                            {album.artistName} · {album.year}
-                          </span>
-                          <small>
-                            {album.trackCount} {album.source === 'mock' ? 'demo ' : ''}{album.trackCount === 1 ? 'track' : 'tracks'}
-                          </small>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
+                  {homeMixes.length > 0 ? (
+                    <section className="home-mixes" aria-label="Mixes">
+                      <h2 className="home-mixes-title">Made for you</h2>
+                      <div className="home-subgrid">
+                        {homeMixes.map((mix) => (
+                          <button
+                            key={mix.id}
+                            type="button"
+                            className="album-card mix-card"
+                            onClick={() => handleSelectTrack(mix.tracks[0], mix.tracks)}
+                            title={`Play ${mix.title}`}
+                          >
+                            <div className="mix-collage" aria-hidden="true">
+                              {mix.tracks.slice(0, mix.tracks.length >= 4 ? 4 : 1).map((t, _i, shown) => (
+                                <CoverArt
+                                  key={t.id}
+                                  variant={t.artworkVariant}
+                                  accentHex={t.accentHex}
+                                  coverUrl={t.coverUrl}
+                                  alt=""
+                                  size={shown.length === 4 ? 32 : 64}
+                                />
+                              ))}
+                            </div>
+                            <div className="album-card-info">
+                              <strong>{mix.title}</strong>
+                              <span>{mix.subtitle}</span>
+                              <small>
+                                {mix.tracks.length} songs
+                              </small>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  ) : (
+                    <div className="home-subgrid">
+                      {filteredAlbums.map((album) => (
+                        <button
+                          key={album.id}
+                          type="button"
+                          className="album-card"
+                          onClick={() => handleOpenAlbum(album)}
+                        >
+                          <CoverArt
+                            variant={album.artworkVariant}
+                            accentHex={album.accentHex}
+                            coverUrl={album.coverUrl}
+                            alt={`${album.title} cover`}
+                            size={64}
+                          />
+                          <div className="album-card-info">
+                            <strong>{album.title}</strong>
+                            <span>
+                              {album.artistName} · {album.year}
+                            </span>
+                            <small>
+                              {album.trackCount} {album.source === 'mock' ? 'demo ' : ''}{album.trackCount === 1 ? 'track' : 'tracks'}
+                            </small>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   <div className="tracks-grid">
                     {trackListHead}

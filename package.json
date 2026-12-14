@@ -13,7 +13,7 @@
     "build": "tsc -b && vite build && tsc -p electron/tsconfig.json",
     "start": "electron .",
     "lint": "oxlint",
-    "test": "tsc -p electron/tsconfig.json && node --test electron/test/core.test.js src/player/queue.test.ts src/assistant/intent.test.ts src/library/language.test.ts src/audio/lrc.test.ts",
+    "test": "tsc -p electron/tsconfig.json && node --test electron/test/core.test.js src/player/queue.test.ts src/assistant/intent.test.ts src/library/language.test.ts src/library/mixes.test.tssrc/audio/lrc.test.ts",
     "preview": "vite preview",
     "dist:portable": "npm run build && electron-builder --win portable --x64 --publish never"
   },

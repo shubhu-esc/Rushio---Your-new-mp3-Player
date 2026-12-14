@@ -645,6 +645,24 @@
   background: var(--surface-glass-hover);
 }
 
+.home-mixes-title {
+  margin: 4px 2px 10px;
+  font-size: 1.05rem;
+  color: var(--text-primary);
+}
+
+.mix-collage {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.mix-collage > * {
+  border-radius: 0;
+}
+
 .album-card-info,
 .artist-card-info {
   min-width: 0;
