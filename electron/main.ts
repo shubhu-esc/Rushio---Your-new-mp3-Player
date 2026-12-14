@@ -22,7 +22,7 @@ import { MIN_H, MIN_W, placeWindow } from './lib/windowPlacement';
 import { readAudioInfo } from './lib/audioInfo';
 import { localLyrics, onlineLyrics, type Lyrics } from './lib/lyrics';
 import { buildM3u, matchEntries, parseM3u } from './lib/m3u';
-import { canonicalYouTubePlaylistUrl, canonicalYouTubeUrl, downloadAudio, findTool, INSTALL_HINT, listYouTubePlaylist } from './lib/youtube';
+import { canonicalYouTubePlaylistUrl, canonicalYouTubeUrl, downloadAudio, findTool, INSTALL_HINT, isMixUrl, listYouTubePlaylist, MIX_LIMIT } from './lib/youtube';
 import { fetchPlaylistViaApi, fetchSpotifyList, parseSpotifyLink, youtubeSearchFor, type SpotifyList } from './lib/spotify';
 import { apiGet, authorizeUrl, exchangeCode, isClientId, pkcePair, REDIRECT_PORT, REDIRECT_URI, refreshTokens, SpotifyApiError, waitForCallback, type Tokens } from './lib/spotifyAuth';
 import type { AppInfo, ImportResult, ListeningSegment, WallpaperInfo } from './lib/valor-api-types';
@@ -671,6 +671,7 @@ async function downloadYouTubePlaylist(id: string, url: string, ytDlp: string, f
     progress(id, 0, 0, 'Reading the YouTube playlist…');
     const list = await listYouTubePlaylist(ytDlp, url, controller.signal);
     if (list.videos.length === 0) throw new Error('That YouTube playlist has no videos Valor can download (it may be private or empty).');
+    if (isMixUrl(url) && list.videos.length >= MIX_LIMIT) result.note = `YouTube Mixes never end, so Valor took the first ${MIX_LIMIT} songs.`;
     const destDir = path.join(musicDir(), 'YouTube', safeName(list.name));
     await ensureWritable(destDir);
     await fs.promises.mkdir(tmp, { recursive: true });

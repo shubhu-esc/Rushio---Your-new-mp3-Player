@@ -1776,7 +1776,7 @@ export function App() {
     if (isPlaylist && !onlyError) {
       setStatusBanner({
         tone: summary.failed > 0 ? 'error' : 'info',
-        message: `YouTube playlist: ${summarizeImport(summary).replace(/duplicates? skipped/, 'already in library')}`,
+        message: `YouTube playlist: ${summarizeImport(summary).replace(/duplicates? skipped/, 'already in library')}${summary.note ? `. ${summary.note}` : ''}`,
         details: summary.errors.length > 0 ? summary.errors.slice(0, 8) : undefined,
       });
       return;

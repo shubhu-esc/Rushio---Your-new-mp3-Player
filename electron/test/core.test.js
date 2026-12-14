@@ -187,6 +187,9 @@ test('YouTube playlists: link check and video list parsing', () => {
     assert.strictEqual(c(ok), want, ok);
   for (const bad of ['https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1', 'https://evil.com/playlist?list=PL1', 'https://www.youtube.com/playlist?list=--exec', 'https://www.youtube.com/playlist'])
     assert.strictEqual(c(bad), null, bad);
+  // A Mix is unviewable as /playlist, so it becomes its seed video's watch URL.
+  assert.strictEqual(c('https://youtube.com/playlist?list=RD9JDSGhhiOwI&playnext=1&si=x'), 'https://www.youtube.com/watch?v=9JDSGhhiOwI&list=RD9JDSGhhiOwI');
+  assert.strictEqual(c('https://www.youtube.com/playlist?list=RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs'), 'https://www.youtube.com/playlist?list=RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs');
   const list = parsePlaylistJson(JSON.stringify({ title: ' Road trip ', entries: [
     { id: 'dQw4w9WgXcQ', title: 'Song A' },
     { id: 'aaaaaaaaaaa', title: '[Private video]' },

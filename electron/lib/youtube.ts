@@ -33,7 +33,13 @@ export function canonicalYouTubeUrl(input: string): string | null {
   return id && ID.test(id) ? `https://www.youtube.com/watch?v=${id}` : null;
 }
 
-/** Returns the canonical playlist URL for a youtube.com/playlist?list=… link, or null. */
+/** YouTube Mixes (list=RD<video id>) are endless; Valor takes this many songs from one. */
+export const MIX_LIMIT = 50;
+
+/**
+ * Returns the canonical playlist URL for a youtube.com/playlist?list=… link, or null.
+ * A Mix cannot be opened as /playlist ("unviewable"), so it is rebuilt as its seed video's watch URL.
+ */
 export function canonicalYouTubePlaylistUrl(input: string): string | null {
   let url: URL;
   try {
@@ -44,7 +50,10 @@ export function canonicalYouTubePlaylistUrl(input: string): string | null {
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
   if (!HOSTS.has(url.hostname.toLowerCase()) || url.pathname !== '/playlist') return null;
   const list = url.searchParams.get('list');
-  return list && /^[A-Za-z0-9][A-Za-z0-9_-]{1,63}$/.test(list) ? `https://www.youtube.com/playlist?list=${list}` : null;
+  if (!list || !/^[A-Za-z0-9][A-Za-z0-9_-]{1,63}$/.test(list)) return null;
+  const mixSeed = list.startsWith('RD') ? list.slice(2) : '';
+  if (ID.test(mixSeed)) return `https://www.youtube.com/watch?v=${mixSeed}&list=${list}`;
+  return `https://www.youtube.com/playlist?list=${list}`;
 }
 
 export interface YouTubePlaylist {
@@ -55,7 +64,8 @@ export interface YouTubePlaylist {
 /** Reads a playlist's name and video list (no downloads) with yt-dlp. */
 export function listYouTubePlaylist(ytDlp: string, url: string, signal: AbortSignal): Promise<YouTubePlaylist> {
   return new Promise((resolve, reject) => {
-    const args = ['--ignore-config', '--flat-playlist', '-J', '--force-ipv4', '--socket-timeout', '30', '--', url];
+    const mix = isMixUrl(url) ? ['--playlist-end', String(MIX_LIMIT)] : [];
+    const args = ['--ignore-config', '--flat-playlist', '-J', '--force-ipv4', '--socket-timeout', '30', ...mix, '--', url];
     const child = spawn(ytDlp, args, { windowsHide: true });
     const onAbort = () => {
       if (child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
@@ -80,6 +90,8 @@ export function listYouTubePlaylist(ytDlp: string, url: string, signal: AbortSig
     });
   });
 }
+
+export const isMixUrl = (url: string) => url.includes('&list=RD');
 
 /** Keeps only entries with a valid video ID; private and deleted videos have none. */
 export function parsePlaylistJson(json: string): YouTubePlaylist {
