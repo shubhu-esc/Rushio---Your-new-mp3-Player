@@ -19,6 +19,7 @@ export type Preferences = {
   panelOpacity: number;
   density: Density;
   accentColor?: string | null;
+  vinylColor?: string | null;
 };
 
 export interface WallpaperStatus {
@@ -37,6 +38,7 @@ export interface SettingsModalProps {
   panelOpacity: number;
   density: Density;
   accentColor: string | null;
+  vinylColor: string | null;
   wallpaper: WallpaperStatus | null;
   wallpaperBusy: boolean;
   wallpaperError: string | null;
@@ -98,6 +100,7 @@ export function SettingsModal({
   panelOpacity,
   density,
   accentColor,
+  vinylColor,
   wallpaper,
   wallpaperBusy,
   wallpaperError,
@@ -418,6 +421,29 @@ export function SettingsModal({
                 onClick={() => onUpdatePreferences({ accentColor: null })}
               >
                 Reset to theme
+              </button>
+            </div>
+
+            <div className="settings-row">
+              <div className="settings-row-info">
+                <div className="settings-row-label">
+                  <span>Vinyl color</span>
+                </div>
+                <p className="settings-hint">Color of the spinning record.</p>
+              </div>
+              <input
+                type="color"
+                value={vinylColor ?? '#1a1a1a'}
+                onChange={(e) => onUpdatePreferences({ vinylColor: e.target.value })}
+                aria-label="Vinyl color"
+                className="settings-color"
+              />
+              <button
+                type="button"
+                className="settings-btn-secondary"
+                onClick={() => onUpdatePreferences({ vinylColor: null })}
+              >
+                Reset to black
               </button>
             </div>
           </section>

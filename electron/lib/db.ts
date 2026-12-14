@@ -43,6 +43,7 @@ const DEFAULT_PREFS: Preferences = {
   panelOpacity: 100,
   density: 'comfortable',
   accentColor: null,
+  vinylColor: null,
   volume: 0.8,
   equalizer: { enabled: true, preset: 'flat', gains: [0, 0, 0, 0, 0, 0] },
   playback: { leveling: false, crossfadeSec: 0 },
@@ -686,6 +687,7 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (num(p.panelOpacity, 40, 100) !== undefined) out.panelOpacity = num(p.panelOpacity, 40, 100);
   if (p.density === 'compact' || p.density === 'comfortable') out.density = p.density;
   if (p.accentColor === null || (typeof p.accentColor === 'string' && /^#[0-9a-f]{6}$/i.test(p.accentColor))) out.accentColor = p.accentColor;
+  if (p.vinylColor === null || (typeof p.vinylColor === 'string' && /^#[0-9a-f]{6}$/i.test(p.vinylColor))) out.vinylColor = p.vinylColor;
   if (num(p.volume, 0, 1) !== undefined) out.volume = num(p.volume, 0, 1);
   if (p.equalizer && typeof p.equalizer === 'object') {
     const e = p.equalizer as Record<string, unknown>;

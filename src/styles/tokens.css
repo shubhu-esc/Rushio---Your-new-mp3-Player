@@ -52,8 +52,8 @@
   --wallpaper-dimming: 0.5;
 
   /* Signature vinyl record colors */
-  --vinyl-body: #ef0d0d;
-  --vinyl-body-dark: #9f0606;
+  --vinyl-body: #1a1a1a;
+  --vinyl-body-dark: #000000;
   --vinyl-label: #f4f2ee;
   --vinyl-ink: #111111;
 
@@ -107,8 +107,8 @@
   --accent-gradient: linear-gradient(135deg, #76e3c2 0%, #33b58e 100%);
   --accent-glow: rgba(92, 214, 178, 0.3);
 
-  --vinyl-body: #d93829;
-  --vinyl-body-dark: #8b1b12;
+  --vinyl-body: #1a1a1a;
+  --vinyl-body-dark: #000000;
 }
 
 [data-theme='crimson-slate'] {
@@ -147,8 +147,8 @@
   --accent-gradient: linear-gradient(135deg, #ff7870 0%, #d43b33 100%);
   --accent-glow: rgba(242, 92, 84, 0.32);
 
-  --vinyl-body: #f01818;
-  --vinyl-body-dark: #9c0707;
+  --vinyl-body: #1a1a1a;
+  --vinyl-body-dark: #000000;
 }
 
 /* Optional High-Contrast Boost for readability on top of translucent surfaces */

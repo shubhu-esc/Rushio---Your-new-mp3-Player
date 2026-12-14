@@ -358,6 +358,7 @@ export function App() {
   const [accentColor, setAccentColor] = useState<string | null>(
     browserPrefs.accentColor ?? null,
   );
+  const [vinylColor, setVinylColor] = useState<string | null>(browserPrefs.vinylColor ?? null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [importRequestId, setImportRequestId] = useState<string | null>(null);
   const importRequestIdRef = useRef<string | null>(null);
@@ -489,6 +490,13 @@ export function App() {
           '--border-accent': `color-mix(in srgb, ${accentColor} 65%, transparent)`,
         }
       : { '--accent-custom': '', '--accent-primary': '', '--accent-bright': '', '--accent-gradient': '', '--accent-glow': '', '--border-accent': '' };
+    if (vinylColor) {
+      root.style.setProperty('--vinyl-body', vinylColor);
+      root.style.setProperty('--vinyl-body-dark', `color-mix(in srgb, ${vinylColor} 55%, black)`);
+    } else {
+      root.style.removeProperty('--vinyl-body');
+      root.style.removeProperty('--vinyl-body-dark');
+    }
     for (const [name, value] of Object.entries(accentVars)) {
       if (value) root.style.setProperty(name, value);
       else root.style.removeProperty(name);
@@ -505,6 +513,7 @@ export function App() {
         panelOpacity,
         density,
         accentColor,
+        vinylColor,
         volume,
       });
     }, 250);
@@ -517,6 +526,7 @@ export function App() {
     panelOpacity,
     density,
     accentColor,
+    vinylColor,
     volume,
     prefsLoaded,
   ]);
@@ -606,6 +616,7 @@ export function App() {
           setPanelOpacity(prefs.panelOpacity ?? 100);
           setDensity((prefs.density ?? 'comfortable') as 'compact' | 'comfortable');
           setAccentColor(prefs.accentColor ?? null);
+          setVinylColor(prefs.vinylColor ?? null);
           setVolume(typeof prefs.volume === 'number' ? prefs.volume : 0.8);
           setPrefsLoaded(true);
         }
@@ -3491,6 +3502,7 @@ export function App() {
         panelOpacity={panelOpacity}
         density={density}
         accentColor={accentColor}
+        vinylColor={vinylColor}
         wallpaper={{
           fileName: customWallpaper?.fileName ?? null,
           kind: customWallpaper?.kind ?? null,
@@ -3513,6 +3525,7 @@ export function App() {
           if (patch.panelOpacity !== undefined) setPanelOpacity(patch.panelOpacity);
           if (patch.density !== undefined) setDensity(patch.density);
           if (patch.accentColor !== undefined) setAccentColor(patch.accentColor ?? null);
+          if (patch.vinylColor !== undefined) setVinylColor(patch.vinylColor ?? null);
         }}
         onSelectWallpaperFile={(file) => void handleSelectWallpaperFile(file)}
         onPickWallpaper={() => void handlePickWallpaper()}

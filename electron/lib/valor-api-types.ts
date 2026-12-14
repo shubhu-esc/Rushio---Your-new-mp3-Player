@@ -64,6 +64,7 @@ export interface Preferences {
   panelOpacity: number; // 40-100
   density: 'compact' | 'comfortable';
   accentColor: string | null;
+  vinylColor: string | null;
   volume: number; // 0-1
   /** 6-band equalizer: on/off, preset id (or 'custom') and band gains in dB (-12..12). */
   equalizer: { enabled: boolean; preset: string; gains: number[] };
