@@ -368,7 +368,6 @@
 .settings-range-value {
   min-width: 28px;
   font-size: 0.78rem;
-  font-family: var(--font-mono);
   color: var(--text-secondary);
   text-align: right;
 }

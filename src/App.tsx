@@ -2643,9 +2643,22 @@ export function App() {
       <main className="main-stage">
         {/* Top brand badge */}
         <header className="brand-header">
-          <span className="brand-wordmark" aria-label="Valor music player">
-            Valor
-          </span>
+          <div className="brand-wordmark">
+            {/* Letters follow the wordmark colour, underline + dot follow the theme accent. */}
+            <svg viewBox="370 208 541 174" role="img" aria-label="rushio">
+              <g fill="currentColor">
+                <path d="M375.67,340v-90h27v15c6-12,15.67-18,29-18,8.67,0,15.67,2.33,21,7l-12,25c-4.67-3.33-10-5-16-5-14.67,0-22,9-22,27v39h-27Z" />
+                <path d="M456,250h27v51c0,12.67,5.67,19,17,19s17.33-6.33,18-19v-51h27v90h-26v-11c-6.67,9.33-16.33,14-29,14-22.67,0-34-13-34-39v-54Z" />
+                <path d="M618.67,275c-8-6.67-17.33-10-28-10-7.33,0-11,2.33-11,7,0,4,5.67,7,17,9,22.67,4.67,34,15,34,31,0,20-13.33,30-40,30-17.33,0-31.33-5-42-15l15-18c8,7.33,17,11,27,11,8.67,0,13-2.33,13-7s-5.67-8-17-10c-22.67-4.67-34-15-34-31,0-19.33,12.67-29,38-29,16.67,0,30.33,4.33,41,13l-13,19Z" />
+                <path d="M646.67,213h27v49c6.67-10,16.33-15,29-15,22,0,33,13,33,39v54h-27v-51c0-12.67-5.67-19-17-19s-17.33,6.33-18,19v51h-27v-127Z" />
+                <path d="M752.67,250h27v90h-27v-90Zm0-31h27v22h-27v-22Z" />
+                <path fillRule="evenodd" d="M837.67,247c-26.51,0-48,21.49-48,48s21.49,48,48,48,48-21.49,48-48-21.49-48-48-48Zm0,25c12.7,0,23,10.3,23,23s-10.3,23-23,23-23-10.3-23-23,10.3-23,23-23Z" />
+              </g>
+              <path d="M378,374H884" fill="none" stroke="var(--accent-bright)" strokeWidth="4" strokeLinecap="round" opacity=".8" />
+              <circle cx="900.5" cy="374" r="5" fill="var(--accent-bright)" />
+            </svg>
+            <span className="brand-tagline">Skip the Ordinary</span>
+          </div>
 
           <div className="header-status-pills">
             <button

@@ -176,14 +176,12 @@
 }
 
 .eq-band-value {
-  font-family: var(--font-mono);
   font-size: 10px;
   color: var(--text-muted);
   white-space: nowrap;
 }
 
 .eq-band-label {
-  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-primary);
 }
@@ -236,7 +234,6 @@
 }
 
 .folder-count {
-  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-muted);
 }
