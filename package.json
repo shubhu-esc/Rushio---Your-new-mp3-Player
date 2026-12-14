@@ -4,6 +4,7 @@
   "private": true,
   "version": "1.0.0",
   "description": "Valor - personal, local-first desktop music player for Windows",
+  "license": "MIT",
   "type": "module",
   "main": "electron/dist/main.js",
   "scripts": {

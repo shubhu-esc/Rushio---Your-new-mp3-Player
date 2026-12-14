@@ -239,3 +239,7 @@ src/storage/storageService.ts  the only place the UI touches storage
 * Without a connected Spotify account, Spotify imports get at most 100 songs per playlist. Editorial playlists are always limited to 100. The public embed page and Spotify's developer rules (Premium, 5 users per app) can change at any time.
 * Valor does not send the playback position to Windows, so the media flyout has no seek bar.
 * Some formats, such as `.mov` video and certain AAC variants, depend on what Chromium can decode. Files that cannot be played show a clear error.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The bundled yt-dlp (The Unlicense) and FFmpeg (GNU GPL v3) keep their own licences, shipped in `resources\licenses` inside the app.
