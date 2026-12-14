@@ -113,9 +113,18 @@ async function relayDirectory(url: URL): Promise<Response> {
   return new Response('Directory unavailable', { status: 502 });
 }
 
-async function relayRadio(target: string, allowType: (type: string | null) => boolean): Promise<Response> {
+// Live streams being relayed, by station URL. Only one station may stream at a time.
+const liveStreams = new Map<AbortController, string>();
+
+async function relayRadio(target: string, allowType: (type: string | null) => boolean, exclusive = false): Promise<Response> {
   if (!isRelayableStreamUrl(target)) return new Response('Not found', { status: 404 });
   const upstream = new AbortController();
+  if (exclusive) {
+    // A new station cuts off every other one, so a player left behind can never keep playing.
+    for (const [ctrl, url] of liveStreams) if (url !== target) ctrl.abort();
+    liveStreams.set(upstream, target);
+    upstream.signal.addEventListener('abort', () => liveStreams.delete(upstream));
+  }
   const res = await net.fetch(target, { signal: upstream.signal, headers: { 'Icy-MetaData': '0' } });
   const type = res.headers.get('content-type');
   if (!res.ok || !res.body || !allowType(type)) {
@@ -123,12 +132,18 @@ async function relayRadio(target: string, allowType: (type: string | null) => bo
     return new Response('Unsupported content', { status: 502 });
   }
   const reader = res.body.getReader();
+  // Aborting the request alone does not stop a body that is already streaming: cancel the reader too.
+  upstream.signal.addEventListener('abort', () => void reader.cancel().catch(() => {}));
   // A live stream never ends: when the player lets go, stop downloading too.
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
         const { done, value } = await reader.read();
-        if (done) controller.close();
+        if (done) {
+          liveStreams.delete(upstream);
+          if (upstream.signal.aborted) controller.error(new Error('Station switched'));
+          else controller.close();
+        }
         else controller.enqueue(value);
       } catch (err) {
         controller.error(err);
@@ -138,7 +153,8 @@ async function relayRadio(target: string, allowType: (type: string | null) => bo
       upstream.abort();
     },
   });
-  return new Response(body, { status: 200, headers: { 'Content-Type': type!, 'Cache-Control': 'no-store' } });
+  // A live stream cannot resume at a byte offset: say so, or the player splices old and new audio.
+  return new Response(body, { status: 200, headers: { 'Content-Type': type!, 'Cache-Control': 'no-store', 'Accept-Ranges': 'none' } });
 }
 
 export function handleValorProtocol(): void {
@@ -146,7 +162,7 @@ export function handleValorProtocol(): void {
     try {
       const url = new URL(request.url);
       const target = () => decodeURIComponent(url.pathname.replace(/^\//, ''));
-      if (url.hostname === 'radio') return await relayRadio(target(), isAudioContentType);
+      if (url.hostname === 'radio') return await relayRadio(target(), isAudioContentType, true);
       if (url.hostname === 'radio-art') return await relayRadio(target(), isImageContentType);
       if (url.hostname === 'radio-api') return await relayDirectory(url);
       const filePath = resolve(url);

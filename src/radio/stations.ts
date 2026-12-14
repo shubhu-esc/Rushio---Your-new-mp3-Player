@@ -65,7 +65,13 @@ const MIRRORS = inDesktop
   : ['https://all.api.radio-browser.info', 'https://de1.api.radio-browser.info', 'https://fi1.api.radio-browser.info'];
 
 /** Where to load a station's audio or logo from in this environment. */
-export const relayUrl = (kind: 'radio' | 'radio-art', url: string) => (inDesktop ? `valor://${kind}/${encodeURIComponent(url)}` : url);
+export const relayUrl = (kind: 'radio' | 'radio-art', url: string) =>
+  !inDesktop
+    ? url
+    : kind === 'radio'
+      ? // A fresh address per tune-in: the media cache would otherwise resume a live stream from stale bytes.
+        `valor://radio/${encodeURIComponent(url)}?tune=${Date.now()}`
+      : `valor://${kind}/${encodeURIComponent(url)}`;
 const isWebUrl = (v: unknown): v is string => typeof v === 'string' && /^https?:\/\/\S+$/i.test(v);
 
 /** Directory rows → playable stations: drops HLS (the audio element can't play it), bad URLs and same-name duplicates. */

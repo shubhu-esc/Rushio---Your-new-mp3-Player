@@ -1150,6 +1150,12 @@ export function App() {
     radio.load();
   };
 
+  // Closing rushio.fm turns the radio off.
+  const closeRadio = () => {
+    stopRadio();
+    setRadioOpen(false);
+  };
+
   const handlePlayStation = (station: Station) => {
     const radio = radioRef.current;
     if (!radio) return;
@@ -1158,6 +1164,10 @@ export function App() {
       return;
     }
     if (isPlaying) audioRef.current?.pause();
+    // Fully unload the old station before tuning the new one.
+    radio.pause();
+    radio.removeAttribute('src');
+    radio.load();
     setRadioStation(station);
     setRadioState('loading');
     const src = radioSrc(station);
@@ -1175,6 +1185,8 @@ export function App() {
     }
     if (isPlaying) audioRef.current?.pause();
     // Resume at the live edge, not where the buffer stopped.
+    radio.removeAttribute('src');
+    radio.load();
     radio.src = radioSrc(radioStation);
     setRadioState('loading');
     radio.play().catch(() => setRadioState('error'));
@@ -2205,7 +2217,7 @@ export function App() {
     if (e.key === 'Escape') {
       if (menuKey) setMenuKey(null);
       else if (nowPlayingOpen) setNowPlayingOpen(false);
-      else if (radioOpen) setRadioOpen(false);
+      else if (radioOpen) closeRadio();
       return;
     }
     if (!sleepMode && ((e.ctrlKey && e.key.toLowerCase() === 'f') || (!typing && !e.ctrlKey && e.key === '/'))) {
@@ -3564,7 +3576,7 @@ export function App() {
             saveFavoriteStations(next);
           }}
           onVolume={setVolume}
-          onClose={() => setRadioOpen(false)}
+          onClose={closeRadio}
         />
       )}
 
