@@ -8,7 +8,7 @@ import {
   DiscIcon,
   HeartIcon,
   HomeIcon,
-  KoiIcon,
+  RadioIcon,
   MoreIcon,
   MusicNoteIcon,
   PlayIcon,
@@ -28,6 +28,8 @@ import {
 } from './components/SettingsModal';
 import { VinylDisc } from './components/VinylDisc';
 import { NameDialog, NowPlaying, type SleepTimer } from './components/NowPlaying';
+import { RadioPanel, type RadioState } from './components/RadioPanel';
+import { loadFavoriteStations, saveFavoriteStations, type Station } from './radio/stations';
 import {
   addToQueue,
   clearUpcoming,
@@ -374,6 +376,11 @@ export function App() {
   const [migrationRequestId, setMigrationRequestId] = useState<string | null>(null);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [volume, setVolume] = useState<number>(browserPrefs.volume ?? 0.8);
+  const radioRef = useRef<HTMLAudioElement>(null);
+  const [radioOpen, setRadioOpen] = useState(false);
+  const [radioStation, setRadioStation] = useState<Station | null>(null);
+  const [radioState, setRadioState] = useState<RadioState>('idle');
+  const [favoriteStations, setFavoriteStations] = useState<Station[]>(loadFavoriteStations);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [listeningStats, setListeningStats] = useState<ListeningStats | null>(null);
   const [prefsLoaded, setPrefsLoaded] = useState(!isElectronApp);
@@ -502,6 +509,7 @@ export function App() {
       else root.style.removeProperty(name);
     }
     if (audioRef.current) audioRef.current.volume = volume;
+    if (radioRef.current) radioRef.current.volume = volume;
     // Never write defaults over saved settings before they have been loaded.
     if (!prefsLoaded) return;
     const timer = window.setTimeout(() => {
@@ -1124,6 +1132,49 @@ export function App() {
     // Playing from a list queues that list (as shown) starting at this song.
     const ids = (context ?? songTracks).filter((t) => t.source === 'imported').map((t) => t.id);
     playQueue(startQueue(queueRef.current, ids, track.id));
+  };
+
+  // A song starting pauses the radio, so the two never play over each other.
+  useEffect(() => {
+    if (isPlaying && radioRef.current && !radioRef.current.paused) radioRef.current.pause();
+  }, [isPlaying]);
+
+  const stopRadio = () => {
+    const radio = radioRef.current;
+    setRadioState('idle');
+    if (!radio) return;
+    radio.pause();
+    radio.removeAttribute('src');
+    radio.load();
+  };
+
+  const handlePlayStation = (station: Station) => {
+    const radio = radioRef.current;
+    if (!radio) return;
+    if (radioStation?.id === station.id && radioState !== 'idle' && radioState !== 'error') {
+      handleToggleRadio();
+      return;
+    }
+    if (isPlaying) audioRef.current?.pause();
+    setRadioStation(station);
+    setRadioState('loading');
+    radio.src = station.url;
+    radio.volume = volume;
+    radio.play().catch(() => radio.getAttribute('src') === station.url && setRadioState('error'));
+  };
+
+  const handleToggleRadio = () => {
+    const radio = radioRef.current;
+    if (!radio || !radioStation) return;
+    if (radioState === 'playing' || radioState === 'loading') {
+      radio.pause();
+      return;
+    }
+    if (isPlaying) audioRef.current?.pause();
+    // Resume at the live edge, not where the buffer stopped.
+    radio.src = radioStation.url;
+    setRadioState('loading');
+    radio.play().catch(() => setRadioState('error'));
   };
 
   const handleTogglePlay = () => {
@@ -2151,6 +2202,7 @@ export function App() {
     if (e.key === 'Escape') {
       if (menuKey) setMenuKey(null);
       else if (nowPlayingOpen) setNowPlayingOpen(false);
+      else if (radioOpen) setRadioOpen(false);
       return;
     }
     if (!sleepMode && ((e.ctrlKey && e.key.toLowerCase() === 'f') || (!typing && !e.ctrlKey && e.key === '/'))) {
@@ -2159,7 +2211,7 @@ export function App() {
       searchInputRef.current?.focus();
       return;
     }
-    if (typing || nameDialog || settingsOpen || editTrackId || detailsTrackId) return;
+    if (typing || nameDialog || settingsOpen || editTrackId || detailsTrackId || radioOpen) return;
     const onButton = Boolean(el && (el.tagName === 'BUTTON' || el.getAttribute('role') === 'button'));
     if (e.key === ' ' && !e.ctrlKey && !onButton) {
       e.preventDefault();
@@ -2601,6 +2653,15 @@ export function App() {
     <div className="app-shell">
       {/* crossOrigin: required for the equalizer (Web Audio) to process valor:// media */}
       <audio ref={audioRef} preload="metadata" crossOrigin="anonymous" />
+      {/* Live radio has its own element: streams are endless and never join the song queue. */}
+      <audio
+        ref={radioRef}
+        preload="none"
+        onPlaying={() => setRadioState('playing')}
+        onWaiting={() => setRadioState((st) => (st === 'idle' ? st : 'loading'))}
+        onPause={() => setRadioState((st) => (st === 'idle' || st === 'error' ? st : 'paused'))}
+        onError={() => radioRef.current?.getAttribute('src') && setRadioState('error')}
+      />
 
       <input
         ref={fileInputRef}
@@ -2692,7 +2753,6 @@ export function App() {
               onClick={() => setStillOverride(!stillBackground)}
               title="Toggle still-background mode"
             >
-              <KoiIcon size={14} />
               <span>{stillBackground ? 'Still Mode' : 'Live Motion'}</span>
             </button>
             <button
@@ -2981,6 +3041,16 @@ export function App() {
                   From Spotify
                 </button>
               )}
+              <button
+                type="button"
+                className={`import-btn fm-launch ${radioState === 'playing' ? 'is-live' : ''}`}
+                onClick={() => setRadioOpen(true)}
+                title={radioStation && radioState !== 'idle' ? `rushio.fm · ${radioStation.name}` : 'Live radio from around the world'}
+              >
+                <RadioIcon size={14} />
+                <span className="fm-launch-name">rushio<b>.fm</b></span>
+                {radioState === 'playing' && <span className="fm-dot" aria-label="On air" />}
+              </button>
             </div>
             <span className="library-count">
               {activeNav === 'playlists'
@@ -3471,6 +3541,27 @@ export function App() {
           onSetSleep={(v) =>
             setSleepTimer(v === null ? null : v === 'track' ? { kind: 'track' } : { kind: 'time', endsAt: Date.now() + v * 60000 })
           }
+        />
+      )}
+
+      {radioOpen && (
+        <RadioPanel
+          station={radioStation}
+          state={radioState}
+          favorites={favoriteStations}
+          volume={volume}
+          onPlay={handlePlayStation}
+          onToggle={handleToggleRadio}
+          onStop={stopRadio}
+          onToggleFavorite={(st) => {
+            const next = favoriteStations.some((f) => f.id === st.id)
+              ? favoriteStations.filter((f) => f.id !== st.id)
+              : [...favoriteStations, st];
+            setFavoriteStations(next);
+            saveFavoriteStations(next);
+          }}
+          onVolume={setVolume}
+          onClose={() => setRadioOpen(false)}
         />
       )}
 
