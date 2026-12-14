@@ -350,6 +350,11 @@ test('m3u8: parse, match and build; per-track gain validation; v7 prefs', async 
   await db.initDb(path.join(tmp, 'data'));
   assert.deepStrictEqual(db.getPreferences().playback, { leveling: false, crossfadeSec: 0 });
   assert.deepStrictEqual(db.sanitizePreferences({ playback: { leveling: true, crossfadeSec: 5 } }).playback, { leveling: true, crossfadeSec: 0 });
+  assert.deepStrictEqual(
+    db.sanitizePreferences({ trackLanguages: { 'a1-b2': 'hindi', 'x': 'french', '../evil': 'nepali', ok_3: 'english' } }).trackLanguages,
+    { 'a1-b2': 'hindi', ok_3: 'english' },
+    'only known languages on plain ids survive',
+  );
   const id = db.insertTrack({ fileName: 'g.mp3', durationSec: 1, mimeType: 'audio/mpeg', fileSize: 1, lastModified: 0, coverPath: null, coverMimeType: null, filePath: path.join(tmp, 'g.mp3'), contentHash: 'g1', title: 'G', artist: 'A', album: 'L', importGroup: 'X' });
   db.saveTrackEdits(id, db.sanitizeEdits({ gainDb: -4.3 }));
   assert.strictEqual(db.getTracks()[0].gainDb, -4.5); // stored in 0.5 dB steps
@@ -390,4 +395,28 @@ test('tags: M4A with moov after the audio, Ogg Vorbis comments; m3u ambiguous fi
   ];
   const r = matchEntries(parseM3u(`D:\\CD\\Track01.mp3\n${lib[1].filePath}\n#EXTINF:1,A - One\nD:\\CD\\Track01.mp3\n`), tmp, lib);
   assert.deepStrictEqual(r, { ids: ['y', 'x'], unmatched: ['D:\\CD\\Track01.mp3'] });
+});
+
+test('lyrics: USLT in MP3, .lrc side file, search terms for the lyrics site', async () => {
+  const { parseAudioFile } = require('../dist/lib/metadataParser.js');
+  const { localLyrics, lyricsQuery } = require('../dist/lib/lyrics.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'valor-lyrics-'));
+  // ID3v2.3 with one USLT frame: UTF-8 encoding byte 3, language "eng", empty description.
+  const body = Buffer.concat([Buffer.from([3]), Buffer.from('eng'), Buffer.from([0]), Buffer.from('[00:01.00]Hello\nWorld')]);
+  const frame = Buffer.concat([Buffer.from('USLT'), Buffer.from([0, 0, 0, body.length, 0, 0]), body]);
+  const id3 = Buffer.concat([Buffer.from('ID3'), Buffer.from([3, 0, 0, 0, 0, 0, frame.length]), frame, Buffer.alloc(64)]);
+  fs.writeFileSync(path.join(tmp, 'a.mp3'), id3);
+  const m = await parseAudioFile(path.join(tmp, 'a.mp3'), 'a.mp3', id3.length);
+  assert.strictEqual(m.lyrics, '[00:01.00]Hello\nWorld');
+  assert.deepStrictEqual(await localLyrics(path.join(tmp, 'a.mp3')), { text: '[00:01.00]Hello\nWorld', source: 'file' });
+
+  fs.writeFileSync(path.join(tmp, 'b.mp3'), Buffer.alloc(256));
+  assert.strictEqual(await localLyrics(path.join(tmp, 'b.mp3')), null);
+  fs.writeFileSync(path.join(tmp, 'b.lrc'), '﻿[00:02.00]Side file\n');
+  assert.deepStrictEqual(await localLyrics(path.join(tmp, 'b.mp3')), { text: '[00:02.00]Side file', source: 'lrc' });
+
+  assert.deepStrictEqual(lyricsQuery('Suki Waterhouse - Good Looking [OFFICIAL LYRIC VIDEO]', 'Suki Waterhouse'), { title: 'Good Looking', artist: 'Suki Waterhouse' });
+  assert.deepStrictEqual(lyricsQuery('Hey Mama (feat. Nicki Minaj)', 'David Guetta, AFROJACK'), { title: 'Hey Mama', artist: 'David Guetta' });
+  assert.deepStrictEqual(lyricsQuery('Smack That', 'Akon/ Eminem'), { title: 'Smack That', artist: 'Akon' });
+  assert.deepStrictEqual(lyricsQuery('Adele - Skyfall', 'Unknown Artist'), { title: 'Skyfall', artist: 'Adele' });
 });

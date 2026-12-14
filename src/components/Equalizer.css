@@ -259,3 +259,12 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* "Languages" group under the import folders. */
+.folders-subhead {
+  padding: 8px 12px 2px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+}

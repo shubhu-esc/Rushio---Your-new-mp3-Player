@@ -66,6 +66,7 @@ export const undoRemoveTrack = (token: string) => desktop().undoRemoveTrack(toke
 export const getTrackMetadata = (id: string) => desktop().getTrackMetadata(id);
 export const getTrackDetails = (id: string) => desktop().getTrackDetails(id);
 export const getReplayGain = (id: string) => desktop().getReplayGain(id);
+export const getLyrics = (id: string) => desktop().getLyrics(id);
 export const exportPlaylistFile = (id: string) => desktop().exportPlaylist(id);
 export const importPlaylistFile = () => desktop().importPlaylist();
 export const saveTrackMetadata = (id: string, edits: Partial<Record<MetadataField, string | number | null>>) =>

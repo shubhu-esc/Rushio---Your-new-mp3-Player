@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getCloseToTray, setCloseToTray } from '../storage/storageService';
 
-/** Settings → "Close minimizes to tray" (off by default). Quit in the tray menu always exits fully. */
+/** Settings → "Tray controls" (off by default). Closing the window always quits Valor. */
 export function TraySetting() {
   const [on, setOn] = useState(false);
   useEffect(() => {
@@ -11,18 +11,18 @@ export function TraySetting() {
     <div className="settings-row">
       <div className="settings-row-info">
         <div className="settings-row-label">
-          <span>Close minimizes to tray</span>
+          <span>Tray controls</span>
         </div>
         <p className="settings-hint">
-          Closing the window keeps Valor playing in the notification area. Right-click the tray icon for play/pause, next
-          and Quit, which stops playback and exits.
+          Shows a Valor icon in the notification area while the app is open. Right-click it for play/pause and next.
+          Closing the window always quits Valor. Press F11 for fullscreen.
         </p>
       </div>
       <button
         type="button"
         role="switch"
         aria-checked={on}
-        aria-label="Close minimizes to tray"
+        aria-label="Tray controls"
         className={`settings-switch ${on ? 'is-on' : ''}`}
         onClick={() => void setCloseToTray(!on).then(setOn)}
       >

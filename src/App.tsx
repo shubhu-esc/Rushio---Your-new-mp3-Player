@@ -131,6 +131,8 @@ import { TrackDetails } from './components/TrackDetails';
 import { SleepMode } from './components/SleepMode';
 import { ChatHelper } from './components/ChatHelper';
 import { matchTracks, parseIntent } from './assistant/intent';
+import { detectLanguage, LANGUAGES, type SongLanguage } from './library/language';
+import { loadLanguageOverrides, setTrackLanguage, useLanguageOverrides } from './library/languagePrefs';
 import { levelDb, setTrackLevel } from './audio/equalizer';
 import { cancelCrossfade, fadeInMain, startTail } from './audio/crossfade';
 import { getPlayback, loadPlayback, setPlayback, usePlayback } from './audio/playbackPrefs';
@@ -398,6 +400,8 @@ export function App() {
   const [selectedAlbumFilter, setSelectedAlbumFilter] = useState<string | null>(null);
   const [selectedArtistFilter, setSelectedArtistFilter] = useState<string | null>(null);
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
+  const [selectedLanguage, setSelectedLanguage] = useState<SongLanguage | null>(null);
+  const languageOverrides = useLanguageOverrides();
 
   // One play queue for the whole app; queueRef is updated together with state so
   // handlers that run in the same tick see the latest queue.
@@ -473,10 +477,20 @@ export function App() {
     root.setAttribute('data-density', density);
     root.style.setProperty('--panel-opacity', String(panelOpacity / 100));
     root.style.setProperty('--wallpaper-dimming', String(wallpaperDimming / 100));
-    if (accentColor) {
-      root.style.setProperty('--accent-custom', accentColor);
-    } else {
-      root.style.removeProperty('--accent-custom');
+    // A custom accent replaces the theme's whole accent family, not just one token.
+    const accentVars: Record<string, string> = accentColor
+      ? {
+          '--accent-custom': accentColor,
+          '--accent-primary': accentColor,
+          '--accent-bright': `color-mix(in srgb, ${accentColor} 78%, white)`,
+          '--accent-gradient': `linear-gradient(135deg, color-mix(in srgb, ${accentColor} 80%, white) 0%, color-mix(in srgb, ${accentColor} 82%, black) 100%)`,
+          '--accent-glow': `color-mix(in srgb, ${accentColor} 34%, transparent)`,
+          '--border-accent': `color-mix(in srgb, ${accentColor} 65%, transparent)`,
+        }
+      : { '--accent-custom': '', '--accent-primary': '', '--accent-bright': '', '--accent-gradient': '', '--accent-glow': '', '--border-accent': '' };
+    for (const [name, value] of Object.entries(accentVars)) {
+      if (value) root.style.setProperty(name, value);
+      else root.style.removeProperty(name);
     }
     if (audioRef.current) audioRef.current.volume = volume;
     // Never write defaults over saved settings before they have been loaded.
@@ -523,6 +537,7 @@ export function App() {
   useEffect(() => {
     performance.mark('valor:first-render');
     loadPlayback();
+    loadLanguageOverrides();
   }, []);
 
   /* ----- volume leveling: ReplayGain from the file (read once, cached) + the user's per-track adjustment */
@@ -833,8 +848,21 @@ export function App() {
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
+  // Each song's language: the user's choice, else the offline guess from its title, artist, album and file name.
+  const trackLanguage = useMemo(() => {
+    const map = new Map<string, SongLanguage | null>();
+    for (const t of libraryTracks) if (t.source === 'imported') map.set(t.id, languageOverrides[t.id] ?? detectLanguage(t));
+    return map;
+  }, [libraryTracks, languageOverrides]);
+
+  const languageGroups = useMemo(
+    () => LANGUAGES.map((l) => ({ ...l, count: [...trackLanguage.values()].filter((v) => v === l.id).length })),
+    [trackLanguage],
+  );
+
   const filteredTracks = useMemo(() => {
     return libraryTracks.filter((track) => {
+      if (selectedLanguage && trackLanguage.get(track.id) !== selectedLanguage) return false;
       if (selectedAlbumFilter && track.albumId !== selectedAlbumFilter) return false;
       if (selectedArtistFilter && track.artistId !== selectedArtistFilter) return false;
       if (selectedFolder && track.importGroup !== selectedFolder) return false;
@@ -846,7 +874,7 @@ export function App() {
         (track.fileName?.toLowerCase().includes(normalizedQuery) ?? false)
       );
     });
-  }, [libraryTracks, normalizedQuery, selectedAlbumFilter, selectedArtistFilter, selectedFolder]);
+  }, [libraryTracks, normalizedQuery, selectedAlbumFilter, selectedArtistFilter, selectedFolder, selectedLanguage, trackLanguage]);
 
   const folderGroups = useMemo(() => {
     const counts = new Map<string, number>();
@@ -2355,6 +2383,26 @@ export function App() {
                 Remove from this playlist
               </button>
             )}
+            <div className="track-menu-label">Language</div>
+            <div className="track-menu-chips">
+              {LANGUAGES.map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={trackLanguage.get(track.id) === l.id}
+                  className={trackLanguage.get(track.id) === l.id ? 'is-active' : ''}
+                  onClick={() => setTrackLanguage(track.id, l.id)}
+                >
+                  {l.label}
+                </button>
+              ))}
+              {languageOverrides[track.id] && (
+                <button type="button" role="menuitem" onClick={() => setTrackLanguage(track.id, null)} title="Go back to the automatic guess">
+                  Auto
+                </button>
+              )}
+            </div>
             <div className="track-menu-sep" />
             <button type="button" role="menuitem" onClick={() => setEditTrackId(track.id)}>
               Edit details…
@@ -2620,8 +2668,19 @@ export function App() {
           <FoldersPanel
             folders={folderGroups}
             selected={selectedFolder}
+            languages={languageGroups}
+            selectedLanguage={selectedLanguage}
+            onSelectLanguage={(lang) => {
+              setSelectedLanguage(lang);
+              setSelectedFolder(null);
+              setSelectedAlbumFilter(null);
+              setSelectedArtistFilter(null);
+              setSongFilter('all');
+              setActiveNav('songs');
+            }}
             onSelect={(name) => {
               setSelectedFolder(name);
+              setSelectedLanguage(null);
               setSelectedAlbumFilter(null);
               setSelectedArtistFilter(null);
               setSongFilter('all');
@@ -2805,6 +2864,15 @@ export function App() {
                   onClick={() => setSelectedFolder(null)}
                 >
                   Folder: {selectedFolder} <CloseIcon size={12} />
+                </button>
+              )}
+              {selectedLanguage && (
+                <button
+                  type="button"
+                  className="active-filter-chip"
+                  onClick={() => setSelectedLanguage(null)}
+                >
+                  Language: {LANGUAGES.find((l) => l.id === selectedLanguage)?.label} <CloseIcon size={12} />
                 </button>
               )}
               {activeArtistObj && (
@@ -3268,7 +3336,6 @@ export function App() {
         activeTrack={activeTrack}
         isPlaying={isPlaying}
         currentTimeSec={currentTimeSec}
-        stillBackground={stillBackground}
         onTogglePlay={handleTogglePlay}
         onSeek={handleSeek}
         volume={volume}

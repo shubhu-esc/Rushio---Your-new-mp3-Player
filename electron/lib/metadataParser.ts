@@ -25,9 +25,12 @@ export interface ParsedAudioMetadata {
   year?: string;
   genre?: string;
   trackNo?: number;
+  /** Lyrics saved in the file (ID3 USLT, Vorbis LYRICS, MP4 \xa9lyr); may be LRC with [mm:ss] times. */
+  lyrics?: string;
 }
 
 interface TagAccumulator {
+  lyrics?: string;
   replayGainDb?: number;
   replayGainPeak?: number;
   title?: string;
@@ -172,6 +175,14 @@ function findTerminatedLength(bytes: Uint8Array, start: number, encodingByte: nu
   return bytes.length;
 }
 
+/** USLT/ULT: encoding, 3-byte language, terminated description, then the lyrics. */
+function parseUsltFrame(payload: Uint8Array, acc: TagAccumulator): void {
+  if (acc.lyrics || payload.length < 5) return;
+  const start = findTerminatedLength(payload, 4, payload[0]);
+  const text = decodeId3Raw(payload.subarray(start), payload[0]).replace(/\0/g, '').trim();
+  if (text) acc.lyrics = text;
+}
+
 function parseApicFrame(
   payload: Uint8Array,
   isV22: boolean,
@@ -243,6 +254,7 @@ function parseId3v2(buffer: Uint8Array, acc: TagAccumulator): void {
       else if (frameId === 'TLEN' && acc.durationMs === undefined) {
         acc.durationMs = Number.parseInt(decodeId3Text(payload.subarray(1), payload[0]), 10) || undefined;
       }
+      else if (frameId === 'ULT') parseUsltFrame(payload, acc);
       else if (frameId === 'PIC' && !acc.coverBlob) {
         const pic = parseApicFrame(payload, true);
         if (pic) {
@@ -277,6 +289,8 @@ function parseId3v2(buffer: Uint8Array, acc: TagAccumulator): void {
         addReplayGain(acc, desc, value);
       } else if (frameId === 'TLEN' && acc.durationMs === undefined) {
         acc.durationMs = Number.parseInt(decodeId3Text(payload.subarray(1), payload[0]), 10) || undefined;
+      } else if (frameId === 'USLT') {
+        parseUsltFrame(payload, acc);
       }
       else if (frameId === 'APIC' && !acc.coverBlob) {
         const pic = parseApicFrame(payload, false);
@@ -322,6 +336,7 @@ function parseVorbisComments(block: Uint8Array, acc: TagAccumulator): void {
     if (eq <= 0) continue;
     const key = entry.slice(0, eq).toUpperCase();
     const val = cleanText(entry.slice(eq + 1));
+    if ((key === 'LYRICS' || key === 'UNSYNCEDLYRICS') && !acc.lyrics && val) acc.lyrics = val;
     if (key === 'TITLE' && !acc.title) acc.title = val;
     else if (key === 'ARTIST' && !acc.artist) acc.artist = val;
     else if (key === 'ALBUM' && !acc.album) acc.album = val;
@@ -487,6 +502,7 @@ function parseMp4Ilst(buffer: Uint8Array, start: number, end: number, acc: TagAc
         type === '\xa9day' ||
         type === '\xa9gen' ||
         type === 'trkn' ||
+        type === '\xa9lyr' ||
         type === 'covr'
       ) {
         let inner = cursor + 8;
@@ -501,6 +517,7 @@ function parseMp4Ilst(buffer: Uint8Array, start: number, end: number, acc: TagAc
             else if (type === '\xa9alb' && !acc.album) acc.album = cleanText(utf8.decode(payload));
             else if (type === '\xa9day') addExtra(acc, 'year', utf8.decode(payload));
             else if (type === '\xa9gen') addExtra(acc, 'genre', utf8.decode(payload));
+            else if (type === '\xa9lyr' && !acc.lyrics) acc.lyrics = cleanText(utf8.decode(payload)) || undefined;
             else if (type === 'trkn' && payload.length >= 4) addExtra(acc, 'trackNo', String(readUint16BE(payload, 2)));
             else if (type === 'covr' && !acc.coverBlob && payload.length > 16) {
               const mime = sniffImageMime(payload);
@@ -623,5 +640,6 @@ export async function parseAudioFile(
     trackNo: acc.trackNo,
     replayGainDb: acc.replayGainDb,
     replayGainPeak: acc.replayGainPeak,
+    lyrics: acc.lyrics,
   };
 }

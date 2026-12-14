@@ -40,8 +40,9 @@
     linear-gradient(180deg, rgba(6, 9, 5, 0.28) 0%, var(--pond-scrim) 100%);
 }
 
+/* Settings → Wallpaper dimming: 0% shows the wallpaper clear, 50% is the old look, 100% is twice as dark. */
 .pond-scrim.has-custom-wallpaper {
   background:
-    radial-gradient(circle at 52% 45%, rgba(6, 8, 6, 0.22) 15%, rgba(4, 6, 4, 0.68) 100%),
-    linear-gradient(180deg, rgba(6, 9, 5, 0.36) 0%, var(--pond-scrim) 100%);
+    radial-gradient(circle at 52% 45%, rgba(6, 8, 6, calc(0.44 * var(--wallpaper-dimming))) 15%, rgba(4, 6, 4, calc(1.36 * var(--wallpaper-dimming))) 100%),
+    linear-gradient(180deg, rgba(6, 9, 5, calc(0.72 * var(--wallpaper-dimming))) 0%, rgba(7, 10, 6, calc(1.08 * var(--wallpaper-dimming))) 100%);
 }

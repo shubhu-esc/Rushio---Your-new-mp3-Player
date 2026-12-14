@@ -19,14 +19,14 @@
   --koi-ink: #1e2421;
 
   /* Translucent glass surfaces */
-  --surface-glass: rgba(19, 17, 14, 0.64);
-  --surface-glass-strong: rgba(16, 15, 12, 0.82);
-  --surface-glass-hover: rgba(34, 30, 23, 0.78);
-  --surface-card: rgba(24, 21, 16, 0.56);
-  --surface-card-active: rgba(36, 30, 20, 0.78);
-  --surface-pill: rgba(18, 16, 13, 0.72);
-  --surface-input: rgba(14, 13, 10, 0.68);
-  --surface-player: rgba(15, 14, 11, 0.92);
+  --surface-glass: rgba(19, 17, 14, calc(0.64 * var(--panel-opacity)));
+  --surface-glass-strong: rgba(16, 15, 12, calc(0.82 * var(--panel-opacity)));
+  --surface-glass-hover: rgba(34, 30, 23, calc(0.78 * var(--panel-opacity)));
+  --surface-card: rgba(24, 21, 16, calc(0.56 * var(--panel-opacity)));
+  --surface-card-active: rgba(36, 30, 20, calc(0.78 * var(--panel-opacity)));
+  --surface-pill: rgba(18, 16, 13, calc(0.72 * var(--panel-opacity)));
+  --surface-input: rgba(14, 13, 10, calc(0.68 * var(--panel-opacity)));
+  --surface-player: rgba(15, 14, 11, calc(0.92 * var(--panel-opacity)));
   --surface-modal: rgba(18, 17, 14, 0.94);
 
   /* Borders & highlights */
@@ -83,14 +83,14 @@
   --koi-cream: #e3f4ef;
   --koi-ink: #102022;
 
-  --surface-glass: rgba(10, 21, 22, 0.68);
-  --surface-glass-strong: rgba(8, 18, 19, 0.85);
-  --surface-glass-hover: rgba(18, 36, 37, 0.8);
-  --surface-card: rgba(12, 26, 27, 0.58);
-  --surface-card-active: rgba(20, 42, 43, 0.8);
-  --surface-pill: rgba(10, 20, 21, 0.75);
-  --surface-input: rgba(8, 16, 17, 0.72);
-  --surface-player: rgba(9, 19, 20, 0.88);
+  --surface-glass: rgba(10, 21, 22, calc(0.68 * var(--panel-opacity)));
+  --surface-glass-strong: rgba(8, 18, 19, calc(0.85 * var(--panel-opacity)));
+  --surface-glass-hover: rgba(18, 36, 37, calc(0.8 * var(--panel-opacity)));
+  --surface-card: rgba(12, 26, 27, calc(0.58 * var(--panel-opacity)));
+  --surface-card-active: rgba(20, 42, 43, calc(0.8 * var(--panel-opacity)));
+  --surface-pill: rgba(10, 20, 21, calc(0.75 * var(--panel-opacity)));
+  --surface-input: rgba(8, 16, 17, calc(0.72 * var(--panel-opacity)));
+  --surface-player: rgba(9, 19, 20, calc(0.88 * var(--panel-opacity)));
   --surface-modal: rgba(9, 19, 20, 0.95);
 
   --border-subtle: rgba(215, 248, 240, 0.13);
@@ -123,14 +123,14 @@
   --koi-cream: #f5eff0;
   --koi-ink: #1a1921;
 
-  --surface-glass: rgba(18, 17, 22, 0.68);
-  --surface-glass-strong: rgba(14, 13, 18, 0.86);
-  --surface-glass-hover: rgba(31, 29, 38, 0.8);
-  --surface-card: rgba(22, 20, 27, 0.6);
-  --surface-card-active: rgba(38, 28, 34, 0.82);
-  --surface-pill: rgba(17, 16, 21, 0.76);
-  --surface-input: rgba(13, 12, 16, 0.72);
-  --surface-player: rgba(16, 15, 20, 0.88);
+  --surface-glass: rgba(18, 17, 22, calc(0.68 * var(--panel-opacity)));
+  --surface-glass-strong: rgba(14, 13, 18, calc(0.86 * var(--panel-opacity)));
+  --surface-glass-hover: rgba(31, 29, 38, calc(0.8 * var(--panel-opacity)));
+  --surface-card: rgba(22, 20, 27, calc(0.6 * var(--panel-opacity)));
+  --surface-card-active: rgba(38, 28, 34, calc(0.82 * var(--panel-opacity)));
+  --surface-pill: rgba(17, 16, 21, calc(0.76 * var(--panel-opacity)));
+  --surface-input: rgba(13, 12, 16, calc(0.72 * var(--panel-opacity)));
+  --surface-player: rgba(16, 15, 20, calc(0.88 * var(--panel-opacity)));
   --surface-modal: rgba(16, 15, 20, 0.95);
 
   --border-subtle: rgba(248, 238, 240, 0.13);
@@ -154,12 +154,12 @@
 /* Optional High-Contrast Boost for readability on top of translucent surfaces */
 [data-contrast='high'] {
   --pond-scrim: rgba(5, 6, 4, 0.74);
-  --surface-glass: rgba(13, 12, 10, 0.86);
-  --surface-glass-strong: rgba(10, 9, 8, 0.95);
-  --surface-card: rgba(15, 14, 11, 0.84);
-  --surface-pill: rgba(12, 11, 9, 0.9);
-  --surface-input: rgba(10, 9, 8, 0.9);
-  --surface-player: rgba(11, 10, 8, 0.95);
+  --surface-glass: rgba(13, 12, 10, calc(0.86 * var(--panel-opacity)));
+  --surface-glass-strong: rgba(10, 9, 8, calc(0.95 * var(--panel-opacity)));
+  --surface-card: rgba(15, 14, 11, calc(0.84 * var(--panel-opacity)));
+  --surface-pill: rgba(12, 11, 9, calc(0.9 * var(--panel-opacity)));
+  --surface-input: rgba(10, 9, 8, calc(0.9 * var(--panel-opacity)));
+  --surface-player: rgba(11, 10, 8, calc(0.95 * var(--panel-opacity)));
   --border-subtle: rgba(255, 250, 238, 0.22);
   --border-strong: rgba(255, 250, 238, 0.36);
   --text-primary: #ffffff;

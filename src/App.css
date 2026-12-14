@@ -1638,3 +1638,32 @@ html {
     transform-origin: bottom right;
   }
 }
+
+/* Song menu: language choice as a compact row. */
+.track-menu-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 6px 4px;
+}
+
+.track-menu .track-menu-chips button {
+  padding: 4px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  font-size: 0.76rem;
+}
+
+.track-menu .track-menu-chips button.is-active {
+  border-color: var(--border-accent);
+  color: var(--accent-bright);
+}
+
+/* Settings → Density: compact tightens the busiest lists and panels. */
+[data-density='compact'] .track-card { padding-top: 3px; padding-bottom: 3px; }
+[data-density='compact'] .tracks-grid.is-cards { gap: 6px; }
+[data-density='compact'] .tracks-grid.is-cards .track-card { padding-top: 6px; padding-bottom: 6px; border-radius: 14px; }
+[data-density='compact'] .tracks-grid.is-cards .track-card-art { width: 42px; height: 42px; }
+[data-density='compact'] .track-card-art { width: 34px; height: 34px; }
+[data-density='compact'] .artists-grid { gap: 8px; }
+[data-density='compact'] .playlist-rows { gap: 2px; }

@@ -46,6 +46,7 @@ const DEFAULT_PREFS: Preferences = {
   volume: 0.8,
   equalizer: { enabled: true, preset: 'flat', gains: [0, 0, 0, 0, 0, 0] },
   playback: { leveling: false, crossfadeSec: 0 },
+  trackLanguages: {},
 };
 
 const MIGRATIONS: Record<number, string> = {
@@ -698,6 +699,14 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (p.playback && typeof p.playback === 'object') {
     const b = p.playback as Record<string, unknown>;
     out.playback = { leveling: b.leveling === true, crossfadeSec: [0, 2, 4, 6].includes(b.crossfadeSec as number) ? (b.crossfadeSec as number) : 0 };
+  }
+  if (p.trackLanguages && typeof p.trackLanguages === 'object' && !Array.isArray(p.trackLanguages)) {
+    // Track ids are uuids; anything else, any other language, or an absurd count is dropped.
+    const langs: Preferences['trackLanguages'] = {};
+    for (const [id, lang] of Object.entries(p.trackLanguages as Record<string, unknown>).slice(0, 100_000)) {
+      if (/^[A-Za-z0-9_-]{1,80}$/.test(id) && (lang === 'nepali' || lang === 'english' || lang === 'hindi')) langs[id] = lang;
+    }
+    out.trackLanguages = langs;
   }
   return out;
 }

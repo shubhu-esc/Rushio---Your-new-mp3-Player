@@ -69,6 +69,8 @@ export interface Preferences {
   equalizer: { enabled: boolean; preset: string; gains: number[] };
   /** Volume leveling (ReplayGain + per-track adjustment) and crossfade on automatic track changes (0 = off). */
   playback: { leveling: boolean; crossfadeSec: number };
+  /** Songs whose language the user set by hand (track id -> language); others are guessed. */
+  trackLanguages: Record<string, 'nepali' | 'english' | 'hindi'>;
 }
 
 export interface WallpaperInfo {
@@ -227,6 +229,8 @@ export interface ValorAPI {
   getTrackDetails: (trackId: string) => Promise<TrackDetails>;
   /** ReplayGain from the file's tags (read once per session); null when untagged or unreadable. */
   getReplayGain: (trackId: string) => Promise<{ gainDb: number; peak: number | null } | null>;
+  /** Lyrics from the file, a .lrc next to it, or LRCLIB; null when none were found. */
+  getLyrics: (trackId: string) => Promise<{ text: string; source: 'file' | 'lrc' | 'online' } | null>;
   exportPlaylist: (playlistId: string) => Promise<{ saved: boolean; path?: string; count?: number }>;
   importPlaylist: () => Promise<PlaylistImportResult | null>;
   getCloseToTray: () => Promise<boolean>;

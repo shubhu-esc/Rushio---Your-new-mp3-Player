@@ -20,6 +20,7 @@ import { parseAudioFile } from './lib/metadataParser';
 import { handleValorProtocol, registerValorScheme } from './lib/protocol';
 import { MIN_H, MIN_W, placeWindow } from './lib/windowPlacement';
 import { readAudioInfo } from './lib/audioInfo';
+import { localLyrics, onlineLyrics, type Lyrics } from './lib/lyrics';
 import { buildM3u, matchEntries, parseM3u } from './lib/m3u';
 import { canonicalYouTubeUrl, downloadAudio, findTool, INSTALL_HINT } from './lib/youtube';
 import { fetchPlaylistViaApi, fetchSpotifyList, parseSpotifyLink, youtubeSearchFor, type SpotifyList } from './lib/spotify';
@@ -77,7 +78,6 @@ function saveWindowState(): void {
 /* ---------------------------------------------------- optional tray */
 
 let tray: Tray | null = null;
-let quitting = false;
 const closeToTray = () => getSetting('closeToTray') === '1';
 
 /** 32x32 red-vinyl tray icon drawn in code (BGRA), so no image file is needed. */
@@ -113,18 +113,7 @@ function updateTray(): void {
       { label: 'Play / Pause', click: () => send('playPause') },
       { label: 'Next track', click: () => send('next') },
       { type: 'separator' },
-      {
-        label: 'Quit Valor',
-        click: () => {
-          quitting = true;
-          app.quit();
-          // Safety net: one unreproduced test run stayed alive after quit. Save the DB, then force the exit.
-          setTimeout(() => {
-            flushDb();
-            app.exit(0);
-          }, 3000);
-        },
-      },
+      { label: 'Quit Valor', click: quitFully },
     ]));
     tray.on('click', showWindow);
   } else if (!closeToTray() && tray) {
@@ -133,9 +122,14 @@ function updateTray(): void {
   }
 }
 
-app.on('before-quit', () => {
-  quitting = true;
-});
+function quitFully(): void {
+  app.quit();
+  // Safety net: one unreproduced test run stayed alive after quit. Save the DB, then force the exit.
+  setTimeout(() => {
+    flushDb();
+    app.exit(0);
+  }, 3000).unref();
+}
 
 function createWindow(): void {
   const saved = savedWindowState();
@@ -166,11 +160,12 @@ function createWindow(): void {
   };
   mainWindow.on('resize', saveSoon);
   mainWindow.on('move', saveSoon);
-  mainWindow.on('close', (event) => {
-    saveWindowState();
-    if (closeToTray() && !quitting) {
-      event.preventDefault(); // keeps playing in the tray; Quit in the tray menu exits fully
-      mainWindow?.hide();
+  mainWindow.on('close', () => saveWindowState()); // closing always quits (window-all-closed)
+  // F11 toggles fullscreen (hides the title bar); the menu that would own it is removed.
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key === 'F11') {
+      event.preventDefault();
+      mainWindow?.setFullScreen(!mainWindow.isFullScreen());
     }
   });
   mainWindow.on('closed', () => {
@@ -202,7 +197,7 @@ app.whenReady().then(async () => {
   void regenerateMissingCovers();
 });
 
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', quitFully);
 app.on('will-quit', () => flushDb());
 
 /* ------------------------------------------------------------------ IPC */
@@ -500,6 +495,20 @@ handle('library:replayGain', async (trackId) => {
   }
   replayGainCache.set(id, rg);
   return rg;
+});
+
+// shortcut: cached per session by track id; lyrics added to a file outside Valor show after restart.
+const lyricsCache = new Map<string, Lyrics | null>();
+handle('library:lyrics', async (trackId) => {
+  const id = str(trackId);
+  if (lyricsCache.has(id)) return lyricsCache.get(id);
+  const track = getTracks().find((t) => t.id === id);
+  if (!track) throw new Error('Track not found.');
+  let found = track.isAvailable ? await localLyrics(track.filePath) : null;
+  // Network errors throw past the cache, so the next open tries again.
+  found ??= await onlineLyrics(track.title, track.artist, track.album, track.durationSec);
+  lyricsCache.set(id, found);
+  return found;
 });
 
 /* ------------------------------------------------- M3U8 playlists */

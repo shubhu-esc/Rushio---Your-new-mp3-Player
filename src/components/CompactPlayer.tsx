@@ -33,7 +33,6 @@ interface CompactPlayerProps {
   activeTrack: PlayerTrackSummary | null;
   isPlaying: boolean;
   currentTimeSec: number;
-  stillBackground: boolean;
   onTogglePlay: () => void;
   onSeek: (timeSec: number) => void;
   volume: number;
@@ -53,7 +52,6 @@ export function CompactPlayer({
   activeTrack,
   isPlaying,
   currentTimeSec,
-  stillBackground,
   onTogglePlay,
   onSeek,
   volume,
@@ -90,16 +88,12 @@ export function CompactPlayer({
       <button
         type="button"
         className="compact-player-disc"
-        onClick={activeTrack ? (isUnavailable ? onLocate : onTogglePlay) : onJumpToSongs}
+        onClick={activeTrack ? (isUnavailable ? onLocate : onOpenNowPlaying) : onJumpToSongs}
         aria-label={
           activeTrack
             ? isUnavailable
               ? `Locate ${activeTrack.title}`
-              : isRealTrack
-                ? isPlaying
-                  ? `Pause ${activeTrack.title}`
-                  : `Play ${activeTrack.title}`
-                : `Demo track preview: ${activeTrack.title}`
+              : `Open Now Playing: ${activeTrack.title}`
             : 'Browse songs'
         }
         title={
@@ -113,9 +107,7 @@ export function CompactPlayer({
             <img
               src={coverUrl}
               alt={`${activeTrack.albumTitle} cover`}
-              className={`compact-player-cover-img ${
-                isPlaying && !stillBackground ? 'is-spinning' : ''
-              }`}
+              className="compact-player-cover-img"
               onError={() => setFailedCoverUrl(coverUrl)}
             />
           ) : isRealTrack || isUnavailable ? (
@@ -126,7 +118,6 @@ export function CompactPlayer({
               <VinylDisc
                 variant={activeTrack.artworkVariant === 'blaze' ? 'blaze' : 'rings'}
                 bodyColor={activeTrack.accentHex}
-                spinning={isPlaying && !stillBackground}
               />
             </div>
           )

@@ -18,6 +18,7 @@ const api: ValorAPI = {
   saveTrackMetadata: (trackId, edits) => ipcRenderer.invoke('library:saveMetadata', trackId, edits),
   getTrackDetails: (trackId) => ipcRenderer.invoke('library:trackDetails', trackId),
   getReplayGain: (trackId) => ipcRenderer.invoke('library:replayGain', trackId),
+  getLyrics: (trackId) => ipcRenderer.invoke('library:lyrics', trackId),
   exportPlaylist: (playlistId) => ipcRenderer.invoke('playlists:export', playlistId),
   importPlaylist: () => ipcRenderer.invoke('playlists:import'),
   getCloseToTray: () => ipcRenderer.invoke('app:getCloseToTray'),
