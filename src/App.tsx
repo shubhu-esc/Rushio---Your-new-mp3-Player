@@ -1925,7 +1925,7 @@ export function App() {
       confirmLabel: 'Download',
       maxLength: 2000,
       placeholder: 'https://www.youtube.com/watch?v=… or …/playlist?list=…',
-      hint: 'Paste a link to one video, or a whole playlist (open the playlist and use Share → Copy link). Playlists download one song at a time; you can cancel at any time. Valor saves the audio as MP3 using yt-dlp and ffmpeg installed on this PC. Only download content you have the right to keep, such as your own uploads or Creative Commons music. Downloading may be against YouTube’s Terms of Service.',
+      hint: 'Paste a link to one video, or a whole playlist (open the playlist and use Share → Copy link). Playlists download one song at a time; you can cancel at any time. Valor saves the audio as MP3 with its built-in yt-dlp and ffmpeg. Only download content you have the right to keep, such as your own uploads or Creative Commons music. Downloading may be against YouTube’s Terms of Service.',
       onSubmit: (url) => void handleYouTubeDownload(url),
     });
 
@@ -3040,7 +3040,7 @@ export function App() {
                   className="import-btn"
                   disabled={Boolean(importProgress)}
                   onClick={handleOpenYouTubeDialog}
-                  title="Download a YouTube video or a whole playlist as MP3 (needs yt-dlp and ffmpeg)"
+                  title="Download a YouTube video or a whole playlist as MP3"
                 >
                   From YouTube
                 </button>
@@ -3051,7 +3051,7 @@ export function App() {
                   className="import-btn"
                   disabled={Boolean(importProgress)}
                   onClick={handleOpenSpotifyDialog}
-                  title="Download a Spotify song, album or playlist as MP3 (audio matched on YouTube; needs yt-dlp and ffmpeg)"
+                  title="Download a Spotify song, album or playlist as MP3 (audio matched on YouTube)"
                 >
                   From Spotify
                 </button>

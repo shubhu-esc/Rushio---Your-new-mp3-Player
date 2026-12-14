@@ -9,6 +9,8 @@
 * **Make it yours:** themes, a video wallpaper, or your own image or video.
 * **Private by design:** no account and no tracking. It only goes online for the features you use (downloads, lyrics, radio).
 
+![Rushio: your songs as artwork cards over a video wallpaper, with folders, the equalizer and the player](docs/img/songs.jpg)
+
 Built with Electron, React, TypeScript and Vite. It runs from a single portable `.exe` with no installer.
 
 > Rushio's internal name is **Valor**: the `.exe`, window title and data folders (`%APPDATA%\Valor`, `Music\Valor`) still use it, and the rest of this README does too.
@@ -20,6 +22,140 @@ Built with Electron, React, TypeScript and Vite. It runs from a single portable 
 3. Windows may say "Windows protected your PC", because the file is not code-signed. Click **More info → Run anyway**.
 
 Requires 64-bit Windows 10 or 11. The file is large (about 600 MB) because it carries the browser engine, yt-dlp and FFmpeg.
+
+## How to use it
+
+All screenshots are from a real Rushio library, taken in the app itself at 1440 × 900. Lyrics are blurred because song lyrics are copyrighted.
+
+| 10 audio formats | 4 ways to add music | 6-band equalizer | 1000s of live stations | 0 accounts needed |
+|---|---|---|---|---|
+| MP3, M4A, AAC, FLAC, WAV, OGG, OGA, Opus, WebM, WEBA | files, folders, YouTube, Spotify | 6 presets + custom | rushio.fm, worldwide | everything runs on your PC |
+
+### 1. Add your music
+
+The left strip has four ways in, plus drag and drop:
+
+- **Import music** picks one or more audio files; **Import folder** takes a whole folder and keeps its sub-folders.
+- **Drag and drop** audio files from File Explorer onto the window.
+- **From YouTube** saves one video, or a whole YouTube playlist, as MP3.
+- **From Spotify** takes a song, album or playlist link (Share → Copy link in Spotify). Spotify's own audio is protected, so Rushio reads the song list and downloads a matching recording from YouTube, named and grouped the Spotify way. Songs you already have are skipped.
+
+Rushio always **copies** into its own media folder and never changes, moves or deletes your originals. Duplicates are recognised by their content, even under another name. A progress bar with **Cancel** shows while it works, then a summary lists what was added, skipped or failed and why.
+
+![From YouTube: paste a video or playlist link and press Download](docs/img/from-youtube.jpg)
+![From Spotify: paste a song, album or playlist link and press Download](docs/img/from-spotify.jpg)
+
+### 2. Browse your library
+
+The tabs switch between **Home**, **Songs**, **Albums**, **Artists** and **Playlists**. In **Songs**:
+
+- **All songs**, **Favorites**, **Recently added** and **Recently played** filter the list;
+- **Sort** by library order, title, artist, album, duration or date added;
+- **List | Cards** switches between a compact table and artwork cards (Rushio remembers your choice);
+- click a song to play it (the list you started from becomes the queue); the heart adds it to Favorites.
+
+![Songs as artwork cards: 594 tracks with filters, sort and the List / Cards switch](docs/img/songs.jpg)
+![Songs as a compact list with title, artist, album and time](docs/img/songs-list.jpg)
+
+**Search** (top right, or **Ctrl + F** / **/**) matches title, artist, album and file name as you type. **Albums** and **Artists** show every album and artist with its cover; open one to see its songs.
+
+![Searching "adele" finds Rolling in the Deep and Skyfall](docs/img/search.jpg)
+![Albums: 551 albums shown as cards with their artwork](docs/img/albums.jpg)
+
+### 3. Folders, languages and the equalizer
+
+**Folders** lists where your music came from: each imported folder, *Individual imports*, *YouTube*, each Spotify or YouTube playlist, with song counts. Click one to show only those songs. Below them, **Languages** groups your songs into Nepali, English and Hindi music, guessed offline from titles and artists (you can correct any song from its ⋯ menu).
+
+The **Equalizer** has six bands (60 Hz to 14 kHz, ±12 dB), presets (Flat, Bass boost, Vocal, Treble boost, Rock, Acoustic), an on/off switch and **Reset to flat**. Moving a slider switches to *Custom*. Both panels fold away with the arrow in their corner.
+
+![Folders panel showing the Languages groups, next to the Equalizer on the Rock preset](docs/img/folders-equalizer.jpg)
+
+### 4. Home: your listening and your mixes
+
+**Listening** shows how long you really listened today, this week and this month (only time audio was actually playing counts), a 7-day chart and your top songs.
+
+![Home: listening time today, this week and this month, a 7-day chart and top tracks](docs/img/home.jpg)
+
+**Made for you** builds mixes from your own library: *Music for you* (most played and favorites), *Fresh mix* (songs you haven't played lately), *Recently added*, *On repeat*, *Favorites*, a daily mix for each language, *Quick hits* (under 3½ minutes) and *Shuffle everything*. Click a mix to play it.
+
+![Made for you: ten mixes such as Music for you, Fresh mix, Nepali mix and Quick hits](docs/img/mixes.jpg)
+
+### 5. Play music
+
+The player in the bottom-right corner shows the song, its progress and time, and has **shuffle**, **previous**, **play/pause**, **next**, **repeat** (off → all → one), the **Now Playing** button and the volume. The arrow at its top folds it away and brings it back.
+
+![The player: cover, title, progress bar, shuffle, previous, play, next, repeat, Now Playing and volume](docs/img/player.jpg)
+
+**Now Playing** (the square button, or click the song) opens the big view with the cover and controls on the left and two tabs on the right:
+
+- **Queue:** everything coming up. Jump to a song, move it up or down, remove it, or **Clear queue**.
+- **Lyrics:** synced lyrics that follow the song, from a lyrics file next to the song or from LRCLIB online.
+- **Sleep timer:** stop after 15, 30, 45 or 60 minutes, or at the end of this song.
+
+Your queue, song, position, shuffle and repeat are saved and come back, paused, the next time you open Rushio.
+
+![Now Playing with the queue: 594 songs, each with move up, move down and remove](docs/img/now-playing.jpg)
+![Now Playing with synced lyrics (blurred here) from LRCLIB](docs/img/lyrics.jpg)
+
+### 6. Do more with a song: the ⋯ menu
+
+Every song has a **⋯** button:
+
+- **Play next** / **Add to queue**;
+- **Add to playlist**, or **New playlist…** with this song in it;
+- **Language:** set Nepali, English or Hindi yourself;
+- **Edit details…**: change title, artist, album, year, genre and track number. Changes are kept in Rushio only; your audio file is never rewritten, and **Revert** brings back the original;
+- **Track details…**: format, codec, bitrate, sample rate, channels, file size, where the file is, and a per-song **volume adjustment**;
+- **Change album artwork…** uses your own image for the whole album;
+- **Locate file…** fixes a song whose file was moved;
+- **Remove from library…** removes the entry (with **Undo** for 2 minutes), or also moves Rushio's copy to the Recycle Bin. Your original file is never touched.
+
+![The ⋯ menu of a song: play next, add to queue, add to playlist, language, edit details, track details, artwork and locate file](docs/img/song-menu.jpg)
+![Edit song details: title, artist, album, year, genre and track number, each with Revert](docs/img/edit-details.jpg)
+![Track details: MP3, 320 kbps, 44.1 kHz stereo, 8 MB, its location and a volume adjustment slider](docs/img/track-details.jpg)
+
+### 7. Playlists
+
+**Playlists → New playlist** makes an empty playlist; **⋯ → Add to playlist** fills it. Open a playlist to **Play**, **Rename**, **Export…** (a standard `.m3u8` file other players can open) or **Delete** it, and use ↑ / ↓ to reorder songs. **Import playlist…** reads `.m3u8` and `.m3u` files and matches them to songs already in your library. Deleting a playlist never deletes music.
+
+![An open playlist with Play, Rename, Export and Delete, and up / down arrows on each song](docs/img/playlist.jpg)
+
+### 8. rushio.fm: live radio from around the world
+
+**rushio.fm** in the left strip opens live radio. **Explore** has shelves such as *World famous*, *Japanese jazz*, *Lo-fi & chill*, *Bollywood & Hindi*, *From Nepal*, *K-pop*, *Rock*, *Electronic*, *Classical* and *News & talk*. **Search stations worldwide** finds any station in the radio-browser.info directory. Click a station to play it, heart it to keep it under **Saved**, and use the record's play, stop and volume controls. Only one station plays at a time, and closing rushio.fm stops the radio.
+
+![rushio.fm: a record player on the left, and shelves of world-famous and Japanese jazz stations on the right](docs/img/radio.jpg)
+
+### 9. Ask Valor
+
+The **Ask Valor** tab under the logo opens a chat that understands player commands: *play &lt;song, artist or album&gt;*, *pause*, *resume*, *next*, *previous*, *what's playing*, *how many songs*, *shuffle on/off*, *leveling on/off*, *crossfade 2/4/6/off* and *sleep mode*. Type *help* for the list. It works fully offline; nothing you type leaves your PC.
+
+![Ask Valor answering "what's playing" and "help"](docs/img/ask.jpg)
+
+### 10. Sleep mode
+
+The record in the bottom-left corner turns the whole window into one turning record with the song name and simple controls, which fade away when the mouse rests. Music keeps playing. Press **Esc** or **Wake up** to come back.
+
+![Sleep mode: a large spinning record showing About You by The 1975, with previous, play and next](docs/img/sleep-mode.jpg)
+
+### 11. Make it yours: Settings
+
+The gear at the top right opens **Settings**:
+
+- **Media folder & data:** where Rushio keeps its copies (change it, or open it), and where the database lives.
+- **Local wallpaper:** any image or a muted, looping video as the background; **Restore Default** brings back the built-in video. **Live Motion** (top bar) or *Still-background mode* pauses it.
+- **Themes:** *Koi Amber*, *Deep Jade* or *Crimson Vinyl*.
+- **Appearance:** wallpaper dimming, panel opacity, compact or comfortable spacing, your own accent color and vinyl color, and a high-contrast mode.
+
+![Settings: media folder and data, local wallpaper with Choose Wallpaper and Restore Default, and the three themes](docs/img/settings-library.jpg)
+![Settings: themes, wallpaper dimming, panel opacity, density, accent and vinyl color, still-background mode and contrast](docs/img/settings-appearance.jpg)
+
+- **Playback:** *Volume leveling* plays songs at a similar loudness (using ReplayGain tags and each song's own adjustment); *Crossfade* blends songs together over 2, 4 or 6 seconds.
+- **Window:** *Tray controls* add a Rushio icon by the clock with play/pause and next. **F11** toggles fullscreen.
+- **Spotify account (optional):** connect your own Spotify developer app (its owner needs Spotify Premium, a Spotify rule) to import whole playlists instead of the first 100 songs. The steps are shown right there.
+- **Keyboard shortcuts:** Space play/pause; ← / → seek 5 s; Ctrl + ← / → previous / next; Ctrl + ↑ / ↓ volume; Ctrl + F or / search; Esc close. Windows media keys and the Windows media flyout work too.
+
+![Settings: volume leveling, crossfade, tray controls and the optional Spotify account](docs/img/settings-playback.jpg)
 
 ## For developers
 
@@ -153,7 +289,7 @@ Both are in **Settings → Playback** and are off by default.
 ### Window and tray
 
 * Valor remembers the window's size, position and maximized state. If that spot is no longer on any screen (for example, a monitor was unplugged), the window opens centered on the main screen. Minimum size is 720 × 560.
-* **Settings → Window → Close minimizes to tray** (off by default). When it is on, closing the window keeps music playing and puts a Valor icon in the notification area. Its menu has Show Valor, Play / Pause, Next track and **Quit Valor**, which stops playback and exits fully. Valor never starts with Windows.
+* **Settings → Window → Tray controls** (off by default) shows a Valor icon in the notification area while the app is open. Its menu has Show Valor, Play / Pause, Next track and **Quit Valor**. Closing the window always quits Valor, and Valor never starts with Windows.
 
 ### Keyboard shortcuts
 
