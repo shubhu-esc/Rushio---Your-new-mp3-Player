@@ -66,7 +66,7 @@ export function listYouTubePlaylist(ytDlp: string, url: string, signal: AbortSig
   return new Promise((resolve, reject) => {
     const mix = isMixUrl(url) ? ['--playlist-end', String(MIX_LIMIT)] : [];
     const args = ['--ignore-config', '--flat-playlist', '-J', '--force-ipv4', '--socket-timeout', '30', ...mix, '--', url];
-    const child = spawn(ytDlp, args, { windowsHide: true });
+    const child = spawn(ytDlp, args, { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
     const onAbort = () => {
       if (child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
     };
@@ -142,6 +142,15 @@ export interface DownloadOptions {
   onProgress: (percent: number, title: string) => void;
 }
 
+function findMp3(dir: string): string | null {
+  try {
+    const name = fs.readdirSync(dir).find((f) => f.toLowerCase().endsWith('.mp3'));
+    return name ? path.join(dir, name) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Downloads one video's audio as MP3 into outDir and resolves with the file path. */
 export function downloadAudio(opts: DownloadOptions): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -170,7 +179,8 @@ export function downloadAudio(opts: DownloadOptions): Promise<string> {
       '--',
       opts.url,
     ];
-    const child = spawn(opts.ytDlp, args, { windowsHide: true });
+    // UTF-8 output: otherwise Windows' console code page mangles titles and file paths (e.g. "｜", Hindi).
+    const child = spawn(opts.ytDlp, args, { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
     let title = 'YouTube audio';
     let file: string | null = null;
     const errors: string[] = [];
@@ -203,6 +213,8 @@ export function downloadAudio(opts: DownloadOptions): Promise<string> {
     child.on('error', (err) => reject(err));
     child.on('close', (code) => {
       opts.signal.removeEventListener('abort', onAbort);
+      // outDir is private to this download, so the MP3 in it is ours even if the printed path was mangled.
+      if (!file || !fs.existsSync(file)) file = findMp3(opts.outDir);
       if (opts.signal.aborted) reject(new Error('cancelled'));
       // 101 = stopped after --max-downloads, i.e. success.
       else if ((code === 0 || code === 101) && file && fs.existsSync(file)) resolve(file);
