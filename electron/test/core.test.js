@@ -440,6 +440,14 @@ test('lyrics: USLT in MP3, .lrc side file, search terms for the lyrics site', as
   assert.deepStrictEqual(lyricsQuery('Adele - Skyfall', 'Unknown Artist'), { title: 'Skyfall', artist: 'Adele' });
 });
 
+test('radio relay: private addresses are refused after resolving', async () => {
+  const { resolvesPublic } = require('../dist/lib/protocol.js');
+  for (const bad of ['127.0.0.1', '10.1.2.3', '100.64.0.1', '172.31.255.1', '192.168.0.1', '169.254.169.254', '0.0.0.0', '[::1]', '[fe80::1]', '[fd00::1]', '[::ffff:192.168.0.1]', 'localhost', 'no-such-host.invalid']) {
+    assert.equal(await resolvesPublic(bad), false, bad);
+  }
+  for (const ok of ['8.8.8.8', '1.1.1.1', '[2606:4700:4700::1111]']) assert.equal(await resolvesPublic(ok), true, ok);
+});
+
 test('radio relay: public http(s) audio only', () => {
   const { isRelayableStreamUrl, isAudioContentType } = require('../dist/lib/protocol.js');
   assert.ok(isRelayableStreamUrl('http://kathy.torontocast.com:3330/stream/1/'));

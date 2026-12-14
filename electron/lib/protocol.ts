@@ -1,5 +1,7 @@
-import { net, protocol } from 'electron';
+import { net, protocol, session } from 'electron';
+import dns from 'node:dns';
 import fs from 'node:fs';
+import { BlockList } from 'node:net';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { getAlbumArtPath, getTrackPaths, getWallpaperRow } from './db';
@@ -91,6 +93,33 @@ export function isRelayableStreamUrl(raw: string): boolean {
   }
 }
 
+const PRIVATE_NETS = new BlockList();
+for (const [net4, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 3]] as const) {
+  PRIVATE_NETS.addSubnet(net4, bits, 'ipv4');
+}
+// IPv4-mapped IPv6 (::ffff:a.b.c.d) is checked against the IPv4 rules by BlockList itself.
+for (const [net6, bits] of [['::', 127], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as const) {
+  PRIVATE_NETS.addSubnet(net6, bits, 'ipv6');
+}
+
+/** True when every address the host resolves to is public. */
+export async function resolvesPublic(hostname: string): Promise<boolean> {
+  const addrs = await dns.promises.lookup(hostname.replace(/^\[|\]$/g, ''), { all: true }).catch(() => []);
+  return addrs.length > 0 && addrs.every((a) => !PRIVATE_NETS.check(a.address, a.family === 6 ? 'ipv6' : 'ipv4'));
+}
+
+/**
+ * Station URLs come from a public, user-edited directory. Every request the main process makes through
+ * Electron's network stack (each redirect hop included) must reach a public address, or it is cancelled.
+ * shortcut: Chromium resolves the name again after this check (DNS rebinding); a pinned-IP fetch would close that.
+ */
+function blockPrivateRelayTargets(): void {
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
+    if (details.webContentsId !== undefined) return callback({}); // the page's own requests (dev server); CSP covers those
+    void resolvesPublic(new URL(details.url).hostname).then((ok) => callback({ cancel: !ok }));
+  });
+}
+
 /** Audio only: the relay must not let the page read arbitrary cross-origin pages. */
 export const isAudioContentType = (type: string | null) =>
   /^(audio\/|application\/(ogg|octet-stream)|video\/mp2t)/i.test((type ?? '').trim());
@@ -158,6 +187,7 @@ async function relayRadio(target: string, allowType: (type: string | null) => bo
 }
 
 export function handleValorProtocol(): void {
+  blockPrivateRelayTargets();
   protocol.handle('valor', async (request) => {
     try {
       const url = new URL(request.url);

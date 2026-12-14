@@ -186,10 +186,12 @@ If export isn't possible (Firefox and Safari cannot write folders), use a curren
 
 ## Security design
 
-* Valor makes no network requests of its own except when you click Download in **From YouTube** or **From Spotify**. Spotify imports read the public embed and playlist pages on open.spotify.com from the main process. All media downloads are done by yt-dlp.
-* The renderer runs with `contextIsolation: true`, `nodeIntegration: false` and `sandbox: true`. It loads only the bundled `dist/index.html`, under a strict Content-Security-Policy. New windows and navigation away from the app are blocked.
+* Valor goes online only for features you use: **From YouTube** / **From Spotify** downloads (done by yt-dlp; Spotify track lists are read from open.spotify.com), lyrics for songs without local lyrics (lrclib.net), and the radio (the radio-browser.info directory and the stations you play). All of it runs in the main process; the page itself loads nothing from the network.
+* The radio relay only reaches public internet addresses: every request and every redirect hop is checked after DNS resolution, so a station listing cannot point Valor at your router or other devices on your network. It passes through audio (streams) and images (logos) only.
+* The renderer runs with `contextIsolation: true`, `nodeIntegration: false` and `sandbox: true`. It loads only the bundled `dist/index.html`, under a strict Content-Security-Policy. New windows, navigation away from the app and all permission requests (camera, microphone, location, notifications…) are refused.
 * The preload script exposes a small, typed `window.valorAPI` (see `electron/lib/valor-api-types.ts`). It gives no access to `ipcRenderer`, `fs` or Node.js.
-* The renderer never sends a file path to the main process. Every file and folder is chosen in a native dialog opened by the main process. IPC requests are checked for sender origin, argument type and value range, and preferences are validated field by field.
+* Files and folders are chosen in native dialogs opened by the main process. The one exception is drag-and-drop, where the main process re-checks every dropped path (absolute, a regular file, audio signature) before importing a copy. IPC requests are checked for sender origin, argument type and value range, and preferences are validated field by field.
+* The optional Spotify sign-in uses PKCE (no client secret), a loopback-only callback with a random `state`, and stores the refresh token encrypted with Windows DPAPI.
 * Media is served through the custom `valor://` protocol, which carries a track ID rather than a path. The main process looks the ID up in the database and serves the file with HTTP range support, so seeking works.
 * Only one copy of Valor can run at a time, so two processes never write the database at once. Each database write goes to a temporary file that is then renamed into place. Writes are batched (about 0.3 s) and flushed when Valor quits.
 * Album-artwork images you choose are checked by file signature (JPG, PNG, WebP or GIF, at most 25 MB) before they are copied.
@@ -202,7 +204,7 @@ electron/preload.ts         typed bridge (window.valorAPI)
 electron/lib/db.ts          SQLite (sql.js) schema, migrations, queries, stats
 electron/lib/media.ts       validation, hashing, copying, metadata ingest
 electron/lib/migration.ts   browser-export migration, wallpaper install
-electron/lib/protocol.ts    valor:// media protocol
+electron/lib/protocol.ts    valor:// media protocol and the radio relay
 electron/lib/youtube.ts     YouTube link validation and yt-dlp runner
 electron/lib/spotify.ts     Spotify link parsing, public track lists, full playlists via the Web API, YouTube match search
 electron/lib/spotifyAuth.ts Optional Spotify sign-in (PKCE, loopback redirect, token refresh)
@@ -219,7 +221,7 @@ src/storage/storageService.ts  the only place the UI touches storage
 
 ## Known limitations
 
-* The `.exe` is unsigned (see above) and uses the default Electron icon.
+* The `.exe` is unsigned (see above), so Windows SmartScreen warns on first run.
 * The portable `.exe` unpacks itself to `%TEMP%` on every start (that is how electron-builder's portable target works). The archive is stored uncompressed so this takes about 1 s instead of about 6 s; the cost is a larger file (about 326 MB instead of about 116 MB). Measured on a 4-track library: window shown at about 1.6 s, library ready at about 1.8 s (warm). With 3,000 tracks: about 2.1 s and 2.9 s.
 * Long song lists render 200 rows at a time and add more as you scroll.
 * sql.js keeps the database in memory and rewrites the whole file on each change. This is fine for personal libraries of tens of thousands of tracks.

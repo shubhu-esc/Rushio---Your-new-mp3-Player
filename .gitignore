@@ -25,5 +25,8 @@ dist-ssr
 
 # Electron build output
 release
+release-*/
 electron/dist
-release-v7
+
+# Local Claude Code settings
+.claude/settings.local.json
