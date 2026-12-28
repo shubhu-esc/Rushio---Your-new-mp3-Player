@@ -1,5 +1,7 @@
 # Rushio
 
+Made by Shubham Yadav
+
 **Rushio is a local-first music player for Windows.** Your music lives on your PC, not in someone's cloud: import files and folders, or pull songs in from YouTube and Spotify links, and Rushio keeps one tidy, de-duplicated library you own.
 
 * **Play your way:** queue, shuffle and repeat, a spinning vinyl Now Playing view, synced lyrics, a 6-band equalizer, crossfade and volume leveling, and a sleep timer.
